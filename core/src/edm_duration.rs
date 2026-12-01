@@ -36,19 +36,16 @@
 //! ```
 //!
 //! ```rust
-//! use nv_redfish_core::{edm_duration::Error, EdmDuration};
+//! use nv_redfish_core::EdmDuration;
 //! use std::convert::TryFrom;
-//! use std::time::Duration;
+//! use std::time::Duration as StdDuration;
+//! use std::str::FromStr;
 //!
-//! let convert = |input: &str| Duration::try_from(input.parse::<EdmDuration>().unwrap());
-//! let large = convert("PT20000000000.000000001S").unwrap();
-//! assert_eq!(large, Duration::new(20_000_000_000, 1));
-//! assert_eq!(convert("P1D").unwrap(), Duration::from_secs(86_400));
-//! assert_eq!(convert("PT0S").unwrap(), Duration::ZERO);
-//! assert_eq!(convert("PT1.0000000005S").unwrap(), Duration::from_secs(1));
-//! assert_eq!(convert("PT1.9999999995S").unwrap(), Duration::from_secs(2));
-//! assert!(matches!(convert("-PT1S"), Err(Error::CannotConvertNegativeEdmDuration)));
-//! assert!(matches!(convert("PT18446744073709551616S"), Err(Error::ValueTooBig)));
+//! let one_day = EdmDuration::from_str("P1D").unwrap();
+//! let std = StdDuration::try_from(one_day).unwrap();
+//! assert_eq!(std.as_secs(), 86_400);
+//! // Negative durations cannot convert to StdDuration
+//! assert!(StdDuration::try_from(EdmDuration::from_str("-PT1S").unwrap()).is_err());
 //! ```
 
 use rust_decimal::prelude::ToPrimitive as _;
@@ -358,6 +355,46 @@ mod tests {
         assert!(EdmDuration::from_str("PT1X").is_err());
         assert!(EdmDuration::from_str("-P").is_err());
         assert!(EdmDuration::from_str("P1000000000000000000000000000D").is_err());
+    }
+
+    #[test]
+    fn converts_to_std_duration() {
+        for (input, expected) in [
+            ("PT0S", StdDuration::ZERO),
+            (
+                "PT20000000000.000000001S",
+                StdDuration::new(20_000_000_000, 1),
+            ),
+            ("PT1.0000000005S", StdDuration::from_secs(1)),
+            ("PT1.0000000015S", StdDuration::new(1, 2)),
+            ("PT1.9999999995S", StdDuration::from_secs(2)),
+            ("PT18446744073709551615.999999999S", StdDuration::MAX),
+        ] {
+            let actual = input
+                .parse::<EdmDuration>()
+                .and_then(StdDuration::try_from)
+                .expect(input);
+
+            assert_eq!(actual, expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn rejects_unrepresentable_std_durations() -> Result<(), Error> {
+        let negative = EdmDuration::from_str("-PT0.0000000001S")?;
+        let overflow = EdmDuration::from_str("PT18446744073709551616S")?;
+
+        assert!(matches!(
+            StdDuration::try_from(negative),
+            Err(Error::CannotConvertNegativeEdmDuration)
+        ));
+
+        assert!(matches!(
+            StdDuration::try_from(overflow),
+            Err(Error::ValueTooBig)
+        ));
+
+        Ok(())
     }
 
     #[test]
