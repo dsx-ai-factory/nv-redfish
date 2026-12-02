@@ -248,6 +248,7 @@ const RULES: &[Rule] = &[
     Rule {
         covers: |root| root.vendor_is("Supermicro"),
         quirks: &[
+            Quirk::RejectsWildcardEtag,
             Quirk::AcceptedUpdateWithoutTask,
             Quirk::AcceptedActionWithoutTask,
         ],
@@ -550,9 +551,10 @@ impl BmcQuirks {
         self.has(Quirk::RejectsOwnEtag)
     }
 
-    /// HPE iLO answers `If-Match: *` with `412` and leaves `@odata.etag` out
-    /// of members it expands inline, so a write without an ETag reads the
-    /// resource on its own for one first. Seen on iLO 5 and iLO 6.
+    /// HPE iLO and Supermicro answer `If-Match: *` with `412` and leave
+    /// `@odata.etag` out of members they expand inline, so a write without
+    /// an ETag reads the resource on its own for one first. Seen on iLO 5,
+    /// iLO 6, and a Supermicro X14 BMC (firmware 01.06.01.00).
     pub(crate) fn bug_rejects_wildcard_etag(&self) -> bool {
         self.has(Quirk::RejectsWildcardEtag)
     }
@@ -744,6 +746,7 @@ mod tests {
             (
                 json!({ "Vendor": "Supermicro" }),
                 &[
+                    Quirk::RejectsWildcardEtag,
                     Quirk::AcceptedUpdateWithoutTask,
                     Quirk::AcceptedActionWithoutTask,
                 ],

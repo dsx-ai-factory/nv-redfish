@@ -253,9 +253,10 @@ async fn a_write_keeps_the_transports_reading_of_a_success_reply() -> Result<(),
         .mount(&server)
         .await;
     let layer: Layer = CompatBmc::new(transport(&server)?, platform("Supermicro"));
+    let etag = ODataETag::from(ETAG.to_owned());
 
     let reply = layer
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &json!({ "Version": "1" }))
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &json!({ "Version": "1" }))
         .await?;
     let ModificationResponse::Message(body) = reply else {
         return Err(format!("expected Message, got {:?}", reply).into());
@@ -283,16 +284,17 @@ async fn a_staged_change_without_a_task_is_empty_only_on_supermicro(
         .await;
     let http = transport(&server)?;
     let update = json!({ "Version": "1" });
+    let etag = ODataETag::from(ETAG.to_owned());
 
     let supermicro: Layer = CompatBmc::new(http.clone(), platform("Supermicro"));
     let reply = supermicro
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &update)
         .await?;
     assert!(matches!(reply, ModificationResponse::Empty));
 
     let contoso: Layer = CompatBmc::new(http, platform("Contoso"));
     let reply = contoso
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &update)
         .await;
     assert!(matches!(reply, Err(CompatError::Transport(_))));
     Ok(())
@@ -391,43 +393,46 @@ async fn ami_firmware_is_sent_a_wildcard_if_match() -> Result<(), Box<dyn StdErr
 }
 
 #[test]
-async fn hpe_firmware_is_sent_the_resource_etag_instead_of_a_wildcard(
+async fn hpe_and_supermicro_firmware_are_sent_the_resource_etag_instead_of_a_wildcard(
 ) -> Result<(), Box<dyn StdError>> {
-    let server = MockServer::start().await;
-    let mut firmware = undated_firmware();
-    firmware["@odata.etag"] = json!(ETAG);
-    Mock::given(method("GET"))
-        .and(path(FIRMWARE))
-        .respond_with(ResponseTemplate::new(200).set_body_json(firmware))
-        .mount(&server)
-        .await;
-    Mock::given(method("PATCH"))
-        .and(path(FIRMWARE))
-        .and(header("if-match", ETAG))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("PATCH"))
-        .and(path(FIRMWARE))
-        .and(header("if-match", "*"))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let http = transport(&server)?;
-    let update = json!({ "Version": "1" });
+    for vendor in ["HPE", "Supermicro"] {
+        let server = MockServer::start().await;
+        let mut firmware = undated_firmware();
+        firmware["@odata.etag"] = json!(ETAG);
+        Mock::given(method("GET"))
+            .and(path(FIRMWARE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(firmware))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(FIRMWARE))
+            .and(header("if-match", ETAG))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(FIRMWARE))
+            .and(header("if-match", "*"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let http = transport(&server)?;
+        let update = json!({ "Version": "1" });
 
-    let hpe: Layer = CompatBmc::new(http.clone(), platform("HPE"));
-    let reply = hpe
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
-        .await?;
-    assert!(matches!(reply, ModificationResponse::Empty));
-    let dell: Layer = CompatBmc::new(http, platform("Dell"));
-    let reply = dell
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
-        .await?;
-    assert!(matches!(reply, ModificationResponse::Empty));
+        let refusing: Layer = CompatBmc::new(http.clone(), platform(vendor));
+        let reply = refusing
+            .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+            .await?;
+        assert!(matches!(reply, ModificationResponse::Empty), "{vendor}");
+        let dell: Layer = CompatBmc::new(http, platform("Dell"));
+        let reply = dell
+            .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+            .await?;
+        assert!(matches!(reply, ModificationResponse::Empty), "{vendor}");
+        server.verify().await;
+    }
     Ok(())
 }
 
