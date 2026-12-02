@@ -32,8 +32,9 @@ pub struct RootEvidence<'a> {
     pub product: Option<&'a str>,
     /// The root's `RedfishVersion`.
     pub redfish_version: Option<&'a str>,
-    /// The root's `Oem.Ami.RtpVersion`, which the GB300 host BMC exposes
-    /// and other AMI BMCs do not.
+    /// The root's `Oem.Ami.RtpVersion`, the version of AMI's Redfish
+    /// Technology Pack: 13.09.1 on the GB300 host BMC, 13.06 on a Gigabyte
+    /// HGX B300 host BMC.
     pub ami_rtp_version: Option<&'a str>,
     /// Whether the root carries an `Oem.Ami` object, as Lenovo trays
     /// running AMI firmware do under their own vendor.
@@ -189,6 +190,13 @@ const RULES: &[Rule] = &[
     // the OEM `RtpVersion` its service root exposes.
     Rule {
         covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.09.1"),
+        quirks: &[Quirk::ExpandIsNotWorkingProperly],
+    },
+    // A Gigabyte HGX B300 host BMC on AMI firmware (Redfish 1.15.1), told
+    // apart from other AMI BMCs by the OEM `RtpVersion` its service root
+    // exposes.
+    Rule {
+        covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.06"),
         quirks: &[Quirk::ExpandIsNotWorkingProperly],
     },
     // NVIDIA's BMC firmware.
@@ -532,7 +540,8 @@ impl BmcQuirks {
     /// `ChassisType`) from embedded members while the standalone GETs are
     /// complete, so expansion is not used and each member is fetched on its
     /// own. Seen on the Viking, and on GB300 host BMCs with AMI or NVIDIA
-    /// firmware.
+    /// firmware. A Gigabyte HGX B300 host BMC on AMI firmware also inlines
+    /// chassis members without `Name`, `Model` and `SerialNumber`.
     #[must_use]
     pub fn expand_is_not_working_properly(&self) -> bool {
         self.has(Quirk::ExpandIsNotWorkingProperly)
@@ -672,6 +681,14 @@ mod tests {
             ),
             (
                 json!({ "Vendor": "AMI", "Oem": { "Ami": { "RtpVersion": "13.09.1" } } }),
+                &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
+            ),
+            (
+                json!({
+                    "Vendor": "AMI",
+                    "RedfishVersion": "1.15.1",
+                    "Oem": { "Ami": { "RtpVersion": "13.06" } }
+                }),
                 &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
             ),
             (json!({ "Vendor": "AMI" }), &[Quirk::RejectsOwnEtag]),
