@@ -90,6 +90,7 @@ enum Quirk {
     MissingUpdateServiceNameField,
     CertificateTypeWrongPemChainCase,
     ComputerSystemsWrongLastResetTime,
+    ComputerSystemsWrongBootProgressLastStateTime,
     EmptyNetworkAdapterControllers,
     EmptyPcieInterface,
     SseNoMemberId,
@@ -141,6 +142,7 @@ const RULES: &[Rule] = &[
             Quirk::FwInventoryWrongReleaseDate,
             Quirk::JobLocationInCreateResponse,
             Quirk::ComputerSystemsWrongLastResetTime,
+            Quirk::ComputerSystemsWrongBootProgressLastStateTime,
             Quirk::EmptyNetworkAdapterControllers,
             Quirk::SseWrongTimestampOffset,
             Quirk::InvalidChassisUuidField,
@@ -418,6 +420,12 @@ impl BmcQuirks {
         self.has(Quirk::ComputerSystemsWrongLastResetTime)
     }
 
+    /// iDRAC sends `BootProgress.LastStateTime` as `00:00:00Z` while the
+    /// host is off. That is not a `DateTimeOffset`.
+    pub(crate) fn computer_systems_wrong_boot_progress_last_state_time(&self) -> bool {
+        self.has(Quirk::ComputerSystemsWrongBootProgressLastStateTime)
+    }
+
     /// iDRAC reports `Controllers` on an empty network adapter slot as
     /// `{}`. The schema types it as a collection, so the empty value is
     /// `[]`.
@@ -631,6 +639,7 @@ mod tests {
                     Quirk::FwInventoryWrongReleaseDate,
                     Quirk::JobLocationInCreateResponse,
                     Quirk::ComputerSystemsWrongLastResetTime,
+                    Quirk::ComputerSystemsWrongBootProgressLastStateTime,
                     Quirk::EmptyNetworkAdapterControllers,
                     Quirk::SseWrongTimestampOffset,
                     Quirk::InvalidChassisUuidField,

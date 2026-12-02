@@ -533,6 +533,33 @@ async fn dell_wrong_last_reset_time_workaround() -> Result<(), Box<dyn StdError>
 }
 
 #[test]
+async fn dell_wrong_boot_progress_last_state_time_workaround() -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = computer_system_ids();
+    let computer_system = computer_system(
+        &ids,
+        json!({
+            "PowerState": "Off",
+            "LastResetTime": "0000-00-00T00:00:00+00:00",
+            "BootProgress": { "LastState": "None", "LastStateTime": "00:00:00Z" }
+        }),
+    );
+    let systems = get_systems(bmc.clone(), &ids, "Dell", vec![computer_system]).await?;
+
+    let members = systems.members().await?;
+    assert_eq!(members.len(), 1);
+    let raw = members[0].raw();
+    let progress = raw
+        .boot_progress
+        .as_ref()
+        .and_then(Option::as_ref)
+        .ok_or("BootProgress is kept")?;
+    assert!(progress.last_state_time.is_none());
+
+    Ok(())
+}
+
+#[test]
 async fn ami_viking_missing_root_systems_nav_workaround() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     let ids = computer_system_ids();

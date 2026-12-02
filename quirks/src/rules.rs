@@ -100,6 +100,11 @@ const RULES: &[Rule] = &[
         fix: fixes::remove_wrong_last_reset_time,
     },
     Rule {
+        resource_type: "ComputerSystem",
+        enabled: BmcQuirks::computer_systems_wrong_boot_progress_last_state_time,
+        fix: fixes::remove_wrong_boot_progress_last_state_time,
+    },
+    Rule {
         resource_type: "NetworkAdapter",
         enabled: BmcQuirks::bug_empty_network_adapter_controllers,
         fix: fixes::normalize_empty_network_adapter_controllers,
