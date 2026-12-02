@@ -248,10 +248,20 @@ const RULES: &[Rule] = &[
     Rule {
         covers: |root| root.vendor_is("Supermicro"),
         quirks: &[
-            Quirk::RejectsWildcardEtag,
             Quirk::AcceptedUpdateWithoutTask,
             Quirk::AcceptedActionWithoutTask,
         ],
+    },
+    // Supermicro's own BMC firmware. Its GB NVL trays run OpenBMC under the
+    // same vendor and are excluded by product.
+    Rule {
+        covers: |root| {
+            root.vendor_is("Supermicro")
+                && !["GB BMC", "GB200 NVL", "GB NVL"]
+                    .iter()
+                    .any(|product| root.product_is(product))
+        },
+        quirks: &[Quirk::RejectsWildcardEtag],
     },
     // BlueField-4 DPUs, which some firmware names by board, `B4240V`.
     Rule {
@@ -554,7 +564,8 @@ impl BmcQuirks {
     /// HPE iLO and Supermicro answer `If-Match: *` with `412` and leave
     /// `@odata.etag` out of members they expand inline, so a write without
     /// an ETag reads the resource on its own for one first. Seen on iLO 5,
-    /// iLO 6, and a Supermicro X14 BMC (firmware 01.06.01.00).
+    /// iLO 6, and a Supermicro X14 BMC (firmware 01.06.01.00) for
+    /// `HostInterfaces/1`.
     pub(crate) fn bug_rejects_wildcard_etag(&self) -> bool {
         self.has(Quirk::RejectsWildcardEtag)
     }
@@ -746,7 +757,14 @@ mod tests {
             (
                 json!({ "Vendor": "Supermicro" }),
                 &[
+                    Quirk::AcceptedUpdateWithoutTask,
+                    Quirk::AcceptedActionWithoutTask,
                     Quirk::RejectsWildcardEtag,
+                ],
+            ),
+            (
+                json!({ "Vendor": "Supermicro", "Product": "GB NVL" }),
+                &[
                     Quirk::AcceptedUpdateWithoutTask,
                     Quirk::AcceptedActionWithoutTask,
                 ],
