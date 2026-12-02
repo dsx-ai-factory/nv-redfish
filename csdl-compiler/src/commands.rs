@@ -164,7 +164,9 @@ fn process_command_inner(
     command: &Commands,
     serialize_read_models: bool,
 ) -> Result<Vec<String>, Error> {
-    match command {
+    let schema_bundle;
+
+    let (compiled, output) = match command {
         Commands::Compile {
             root,
             include_root_patterns,
@@ -179,7 +181,7 @@ fn process_command_inner(
                 return Err(Error::AtLeastOneCSDLFileNeeded);
             }
 
-            let schema_bundle = read_csdls(csdls, &[])?;
+            schema_bundle = read_csdls(csdls, &[])?;
 
             if !schema_bundle
                 .root_singletons()
@@ -204,7 +206,7 @@ fn process_command_inner(
                 )
                 .map_err(Error::compile_error)?;
 
-            write_compiled_rust(compiled, output, serialize_read_models)
+            (compiled, output)
         }
         Commands::CompileOem {
             root_csdls,
@@ -218,7 +220,7 @@ fn process_command_inner(
                 return Err(Error::AtLeastOneCSDLFileNeeded);
             }
 
-            let schema_bundle = read_csdls(root_csdls, resolve_csdls)?;
+            schema_bundle = read_csdls(root_csdls, resolve_csdls)?;
 
             let compiled = schema_bundle
                 .compile_all(CompilerConfig {
@@ -231,20 +233,22 @@ fn process_command_inner(
                 })
                 .map_err(Error::compile_error)?;
 
-            write_compiled_rust(compiled, output, serialize_read_models)
+            (compiled, output)
         }
-    }
+    };
+
+    let compiled = optimize(compiled, &OptimizerConfig::default());
+
+    write_compiled_rust(&compiled, output, serialize_read_models)
 }
 
 fn write_compiled_rust(
-    compiled: Compiled<'_>,
+    compiled: &Compiled<'_>,
     output: &Path,
     serialize_read_models: bool,
 ) -> Result<Vec<String>, Error> {
-    let compiled = optimize(compiled, &OptimizerConfig::default());
-
     let generator = RustGenerator::new(
-        &compiled,
+        compiled,
         GeneratorConfig {
             serialize_read_models,
             ..GeneratorConfig::default()
