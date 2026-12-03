@@ -24,9 +24,10 @@
 //! the balance negative (debt) — the deficit is paid back before the
 //! next admission.
 //!
-//! While the balance is insufficient, `update_ready` reports the
-//! instant at which it will suffice. Accounting is exact integer math,
-//! scaled by `refill_interval` in nanoseconds.
+//! For debt with a finite recovery time, `update_ready` reports when the
+//! debt clears. The next readiness pass refreshes the child's projected
+//! cost and, if needed, reports the next admission deadline. Accounting
+//! is exact integer math, scaled by `refill_interval` in nanoseconds.
 
 use core::convert::TryFrom as _;
 use core::marker::PhantomData;
@@ -225,14 +226,13 @@ where
     fn update_ready(&mut self, now: Instant) -> Readiness {
         self.last_now = now;
         self.refill(now);
+
         // In debt no admission gate can be covered: skip the subtree
-        // walk and wake when the last-known gate would be covered again
-        // (the recovery pass recomputes the real gate; an early wake
-        // just re-checks). Without a finite recovery ETA fall through
-        // to the full walk, so the child's own wake hint and clocks are
-        // preserved.
+        // walk and wake when the debt clears to refresh the child's cost.
+        // Without a finite recovery ETA fall through to the full walk,
+        // so the child's own wake hint and clocks are preserved.
         if self.scaled_balance < 0 {
-            if let Some(eta) = self.covered_at(self.admission_cost) {
+            if let Some(eta) = self.covered_at(CostUnits::ZERO) {
                 return Readiness::not_ready(Some(eta));
             }
         }
@@ -296,12 +296,17 @@ mod tests {
     #![allow(clippy::expect_used)]
 
     use core::time::Duration;
+    use std::num::NonZeroUsize;
     use std::time::Instant;
 
     use super::{TokenBucket, TokenBucketConfig};
     use crate::scheduler::Scheduler as _;
     use crate::schedulers::tests::MockLeaf;
+    use crate::schedulers::{FixedCost, PeriodicLeaf};
     use crate::work::{Completion, CompletionOutcome, CostUnits, Readiness, WithCost};
+    use crate::{ClockConfig, FutureWork, ManualClock, Runtime, RuntimeConfig, RuntimeOutput};
+
+    use futures_util::FutureExt as _;
 
     fn costed_leaf(cost: u64) -> MockLeaf<WithCost<()>> {
         MockLeaf::new(
@@ -401,14 +406,20 @@ mod tests {
             meta: work.meta,
             routing: work.routing,
         });
-        // 2 - 5 = -3: in debt. The pre-gate wakes when the last-known
-        // gate (1 token) is covered: 3 debt + 1 at 1 token/s.
+
+        // 2 - 5 = -3: the debt clears after 3s at 1 token/s.
         assert_eq!(tb.available(), -3);
         let r = tb.update_ready(t0);
         assert!(!r.ready);
         let eta = r.next_update_at.expect("debt hint");
-        assert_eq!(eta, t0 + Duration::from_secs(4));
-        assert!(tb.update_ready(eta).ready);
+
+        assert_eq!(eta, t0 + Duration::from_secs(3));
+
+        let recovered = tb.update_ready(eta);
+
+        assert!(!recovered.ready);
+        assert_eq!(recovered.next_update_at, Some(t0 + Duration::from_secs(4)));
+        assert!(tb.update_ready(t0 + Duration::from_secs(4)).ready);
     }
 
     #[test]
@@ -455,14 +466,19 @@ mod tests {
         });
         assert_eq!(tb.available(), -3, "2 - 5: overshoot became debt");
 
-        // Blocked while paying the debt back, with a *reachable* ETA
-        // (debt 3 + last-known gate 2 at 1 token/s), then admitted
-        // again — no forever-receding ETA livelock.
+        // Repaying the debt takes 3s; refilling the 2-token gate takes
+        // another 2s.
         let r = tb.update_ready(t0);
         assert!(!r.ready);
         let eta = r.next_update_at.expect("debt hint");
-        assert_eq!(eta, t0 + Duration::from_secs(5));
-        assert!(tb.update_ready(eta).ready);
+
+        assert_eq!(eta, t0 + Duration::from_secs(3));
+
+        let recovered = tb.update_ready(eta);
+
+        assert!(!recovered.ready);
+        assert_eq!(recovered.next_update_at, Some(t0 + Duration::from_secs(5)));
+        assert!(tb.update_ready(t0 + Duration::from_secs(5)).ready);
     }
 
     #[test]
@@ -485,6 +501,136 @@ mod tests {
             routing: work.routing,
         });
         assert!(tb.available() < 0, "deep debt must not read as positive");
+    }
+
+    #[test]
+    fn debt_recovery_refreshes_a_lower_next_cost() {
+        let child = FixedCost::new(CostUnits::new(5), MockLeaf::ready_firing(1));
+        let t0 = Instant::now();
+        let mut tb = TokenBucket::new(t0, cfg(2, 1, Duration::from_secs(1)), child);
+
+        assert!(tb.update_ready(t0).ready);
+        drain(&mut tb);
+
+        assert_eq!(tb.available(), -3);
+        tb.inner.set_cost(CostUnits::new(1));
+
+        let recovery = tb.update_ready(t0);
+
+        assert!(!recovery.ready);
+        assert_eq!(recovery.next_update_at, Some(t0 + Duration::from_secs(3)));
+        assert!(tb.take_next().is_none());
+
+        let recovered = tb.update_ready(t0 + Duration::from_secs(3));
+
+        assert!(!recovered.ready);
+        assert_eq!(recovered.next_update_at, Some(t0 + Duration::from_secs(4)));
+        assert!(tb.take_next().is_none());
+
+        assert!(
+            !tb.update_ready(t0 + Duration::from_nanos(3_999_999_999))
+                .ready
+        );
+
+        assert!(tb.take_next().is_none());
+        assert!(tb.update_ready(t0 + Duration::from_secs(4)).ready);
+        assert!(tb.take_next().is_some());
+    }
+
+    #[test]
+    fn zero_cost_item_is_admitted_when_debt_clears() {
+        let child = FixedCost::new(CostUnits::new(5), MockLeaf::ready_firing(1));
+        let t0 = Instant::now();
+        let mut tb = TokenBucket::new(t0, cfg(2, 1, Duration::from_secs(1)), child);
+
+        assert!(tb.update_ready(t0).ready);
+        drain(&mut tb);
+        tb.inner.set_cost(CostUnits::ZERO);
+
+        let recovery = tb.update_ready(t0);
+
+        assert!(!recovery.ready);
+        assert_eq!(recovery.next_update_at, Some(t0 + Duration::from_secs(3)));
+
+        assert!(
+            !tb.update_ready(t0 + Duration::from_nanos(2_999_999_999))
+                .ready
+        );
+
+        assert!(tb.take_next().is_none());
+        assert!(tb.update_ready(t0 + Duration::from_secs(3)).ready);
+        assert!(tb.take_next().is_some());
+        assert_eq!(tb.available(), 0);
+    }
+
+    #[test]
+    fn runtime_follows_debt_hints_to_the_lower_cost_deadline() -> Result<(), &'static str> {
+        let clock = ManualClock::new();
+        let t0 = clock.now();
+
+        let leaf = PeriodicLeaf::new(t0, Duration::ZERO, || {
+            Box::pin(async { Ok(vec![1_u64]) }) as FutureWork<u64, ()>
+        });
+
+        let child = FixedCost::new(CostUnits::new(5), leaf);
+        let mut tb = TokenBucket::new(t0, cfg(2, 1, Duration::from_secs(1)), child);
+
+        assert!(tb.update_ready(t0).ready);
+
+        let work = tb.take_next().expect("first item is admitted");
+
+        assert_eq!(work.payload.now_or_never(), Some(Ok(vec![1])));
+
+        tb.on_complete(Completion {
+            completed_at: t0,
+            outcome: CompletionOutcome::Succeeded,
+            latency: Duration::ZERO,
+            meta: work.meta,
+            routing: work.routing,
+        });
+
+        tb.inner.set_cost(CostUnits::new(1));
+
+        let mut runtime = Runtime::new(
+            RuntimeConfig {
+                global_max_in_flight: NonZeroUsize::new(1).expect("non-zero"),
+                clock: ClockConfig::Manual(clock.clone()),
+            },
+            tb,
+        );
+
+        let handle = runtime.handle();
+
+        let Some(RuntimeOutput::SleepUntil(recovery)) = runtime.next().now_or_never() else {
+            return Err("expected debt recovery hint");
+        };
+
+        assert_eq!(recovery, t0 + Duration::from_secs(3));
+
+        clock.advance_to(recovery);
+
+        let Some(RuntimeOutput::SleepUntil(eligible)) = runtime.next().now_or_never() else {
+            return Err("expected next item admission hint");
+        };
+
+        assert_eq!(eligible, t0 + Duration::from_secs(4));
+        assert_eq!(handle.stats().dispatched, 0);
+
+        clock.advance_to(t0 + Duration::from_nanos(3_999_999_999));
+
+        assert!(runtime.next().now_or_never().is_none());
+        assert_eq!(handle.stats().dispatched, 0);
+
+        clock.advance_to(eligible);
+
+        assert!(matches!(
+            runtime.next().now_or_never(),
+            Some(RuntimeOutput::Work { result: Ok(events), .. }) if events == vec![1]
+        ));
+
+        assert_eq!(handle.stats().dispatched, 1);
+
+        Ok(())
     }
 
     #[test]
@@ -672,9 +818,10 @@ mod tests {
         assert_eq!(tb.available(), -4);
 
         let r = tb.update_ready(t0);
+
         assert!(!r.ready);
-        // Debt 4 + last-known gate 1 at 1 token/s.
-        assert_eq!(r.next_update_at, Some(t0 + Duration::from_secs(5)));
+        // Debt 4 clears after 4s at 1 token/s.
+        assert_eq!(r.next_update_at, Some(t0 + Duration::from_secs(4)));
     }
 
     #[test]
