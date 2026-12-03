@@ -33,7 +33,8 @@ mod reqwest_client_tests {
     use nv_redfish_core::UploadStream;
     use nv_redfish_core::{
         query::{ExpandQuery, FilterQuery},
-        Bmc, DataStream, ModificationResponse, MultipartUpdateRequest, ODataId,
+        Bmc, DataStream, ModificationResponse, MultipartUpdateRequest, NoRepair, ODataId,
+        RepairError,
     };
     use serde::{Deserialize, Serialize};
     use url::Url;
@@ -62,9 +63,9 @@ mod reqwest_client_tests {
         }
     }
 
-    /// Verifies that `GET` requests succeed and deserialize the returned resource.
+    /// Verifies that `GET` accepts an absolute identifier and deserializes the resource.
     #[tokio::test]
-    async fn test_get_request_success() {
+    async fn test_get_request_absolute_identifier() {
         let mock_server = MockServer::start().await;
         let resource_path = paths::SYSTEMS_1;
 
@@ -81,7 +82,11 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(resource_path);
+        let resource_id = create_odata_id(&format!(
+            "{}{resource_path}#member?ignored=true",
+            mock_server.uri()
+        ));
+
         let result = bmc.get::<TestResource>(&resource_id).await;
 
         assert!(result.is_ok());
@@ -200,7 +205,11 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(&format!("{resource_path}?$skiptoken=abc"));
+        let resource_id = create_odata_id(&format!(
+            "{}{resource_path}?$skiptoken=abc#member",
+            mock_server.uri()
+        ));
+
         let expand_query = ExpandQuery::current().levels(2);
         let result = bmc.expand::<TestResource>(&resource_id, expand_query).await;
 
@@ -230,7 +239,11 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(&format!("{resource_path}?$skiptoken=abc"));
+        let resource_id = create_odata_id(&format!(
+            "//{}{resource_path}?$skiptoken=abc#member",
+            mock_server.address()
+        ));
+
         let filter_query = FilterQuery::gt(&"value", 10);
         let result = bmc.filter::<TestResource>(&resource_id, filter_query).await;
 
@@ -238,6 +251,39 @@ mod reqwest_client_tests {
         let retrieved = result.unwrap();
         assert_eq!(retrieved.name, names::TEST_SYSTEM);
         assert_eq!(retrieved.value, 50);
+    }
+
+    #[tokio::test]
+    async fn odata_requests_reject_other_origins_before_transport(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mock_server = MockServer::start().await;
+        let other_server = MockServer::start().await;
+        let bmc = create_test_bmc(&mock_server);
+        let id = create_odata_id(&format!("{}/redfish/v1/Systems/1", other_server.uri()));
+
+        let request = UpdateRequest {
+            name: None,
+            value: Some(1),
+        };
+
+        let result = bmc.get::<TestResource>(&id).await;
+
+        assert!(matches!(result, Err(BmcError::InvalidRequest(_))));
+
+        let result = bmc.get_repaired::<TestResource>(&id, &NoRepair).await;
+
+        assert!(matches!(
+            result,
+            Err(RepairError::Transport(BmcError::InvalidRequest(_)))
+        ));
+
+        let result = bmc.update::<_, TestResource>(&id, None, &request).await;
+
+        assert!(matches!(result, Err(BmcError::InvalidRequest(_))));
+        assert!(mock_server.received_requests().await.unwrap().is_empty());
+        assert!(other_server.received_requests().await.unwrap().is_empty());
+
+        Ok(())
     }
 
     #[tokio::test]
@@ -840,7 +886,7 @@ mod reqwest_client_tests {
     }
 
     #[tokio::test]
-    async fn test_patch_update_request() {
+    async fn test_patch_update_network_path_identifier() {
         let mock_server = MockServer::start().await;
         let resource_path = "/redfish/v1/systems/1";
 
@@ -880,7 +926,11 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(resource_path);
+        let resource_id = create_odata_id(&format!(
+            "//{}{resource_path}#member",
+            mock_server.address()
+        ));
+
         let result = bmc
             .update::<UpdateRequest, TestResource>(&resource_id, Some(&etag), &update_request)
             .await;
@@ -1055,7 +1105,7 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(resource_path);
+        let resource_id = create_odata_id(&format!("{}{resource_path}#member", mock_server.uri()));
         let response = bmc.delete::<TestResource>(&resource_id).await?;
 
         assert!(matches!(response, ModificationResponse::Empty));
