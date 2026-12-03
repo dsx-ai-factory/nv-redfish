@@ -419,6 +419,36 @@ async fn ami_gb300_disables_expand_for_chassis_collection() -> Result<(), Box<dy
 }
 
 #[test]
+async fn ami_b300_disables_expand_for_chassis_collection() -> Result<(), Box<dyn StdError>> {
+    // Platform under test: Gigabyte HGX B300 host BMC (AMI, RtpVersion 13.06).
+    // Quirk under test: its `$expand` inlines chassis members without `Name`,
+    // `Model` and `SerialNumber`, so the collection is fetched with a plain
+    // GET and members individually rather than via `$expand`.
+    let bmc = Arc::new(Bmc::default());
+    let ids = ids();
+    bmc.expect(Expect::get(
+        &ids.root_id,
+        ami_service_root(
+            &ids.root_id,
+            "1.15.1",
+            Some("13.06"),
+            json!({
+                "Chassis": { ODATA_ID: &ids.chassis_collection_id }
+            }),
+        ),
+    ));
+    let root = ServiceRoot::new(bmc.clone()).await?;
+    expect_chassis_collection(bmc.clone(), &ids);
+
+    let collection = root.chassis().await?.unwrap();
+    expect_chassis_get(bmc.clone(), &ids, valid_chassis_payload(&ids));
+    let members = collection.members().await?;
+    assert_eq!(members.len(), 1);
+
+    Ok(())
+}
+
+#[test]
 async fn ami_without_gb300_rtp_version_uses_expand() -> Result<(), Box<dyn StdError>> {
     // A non-GB300 AMI BMC (no GB300 `RtpVersion`) must NOT be penalized: it keeps
     // using `$expand` for collections.
