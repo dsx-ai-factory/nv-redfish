@@ -387,21 +387,24 @@ impl<B: Bmc> TaskService<B> {
 
     /// Create a task link from an asynchronous operation result.
     ///
-    /// The task location must be a child of this service's Tasks collection,
-    /// such as `/redfish/v1/TaskService/Tasks/{id}`. The returned link does not
-    /// fetch the task until [`TaskLink::fetch`] is called.
+    /// Uses [`AsyncTask::task`] when present, or falls back to
+    /// [`AsyncTask::location`] for services that return a Task resource URI in
+    /// `Location`. The selected URI must be a child of this service's Tasks
+    /// collection, such as `/redfish/v1/TaskService/Tasks/{id}`. The returned link
+    /// does not fetch the task until [`TaskLink::fetch`] is called.
     ///
     /// # Errors
     ///
-    /// Returns error if the task location is not a child of this service's Tasks
-    /// collection.
+    /// Returns an error if the selected URI is not a child of this service's
+    /// Tasks collection.
     pub fn task_link(&self, task: AsyncTask) -> Result<TaskLink<B>, Error<B>> {
         let Some(tasks) = self.data.tasks.as_ref() else {
             return Err(Error::TaskServiceTasksUnavailable);
         };
 
         let task_collection = tasks.odata_id();
-        let task_location = task.location.0;
+        let task_location = task.task.unwrap_or(task.location.0);
+
         if task_collection == &task_location || !task_collection.is_path_prefix(&task_location) {
             return Err(Error::TaskLocationNotInTaskService {
                 task_location,
