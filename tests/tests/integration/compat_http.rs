@@ -30,6 +30,7 @@ use nv_redfish::bmc_http::reqwest::Client;
 use nv_redfish::bmc_http::BmcCredentials;
 use nv_redfish::bmc_http::CacheSettings;
 use nv_redfish::bmc_http::HttpBmc;
+use nv_redfish::host_interface::HostInterfaceUpdate;
 use nv_redfish::schema::software_inventory::SoftwareInventory;
 use nv_redfish::schema::software_inventory_collection::SoftwareInventoryCollection;
 use nv_redfish::ServiceRoot;
@@ -253,9 +254,10 @@ async fn a_write_keeps_the_transports_reading_of_a_success_reply() -> Result<(),
         .mount(&server)
         .await;
     let layer: Layer = CompatBmc::new(transport(&server)?, platform("Supermicro"));
+    let etag = ODataETag::from(ETAG.to_owned());
 
     let reply = layer
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &json!({ "Version": "1" }))
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &json!({ "Version": "1" }))
         .await?;
     let ModificationResponse::Message(body) = reply else {
         return Err(format!("expected Message, got {:?}", reply).into());
@@ -283,16 +285,17 @@ async fn a_staged_change_without_a_task_is_empty_only_on_supermicro(
         .await;
     let http = transport(&server)?;
     let update = json!({ "Version": "1" });
+    let etag = ODataETag::from(ETAG.to_owned());
 
     let supermicro: Layer = CompatBmc::new(http.clone(), platform("Supermicro"));
     let reply = supermicro
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &update)
         .await?;
     assert!(matches!(reply, ModificationResponse::Empty));
 
     let contoso: Layer = CompatBmc::new(http, platform("Contoso"));
     let reply = contoso
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+        .update::<_, SoftwareInventory>(&id(FIRMWARE), Some(&etag), &update)
         .await;
     assert!(matches!(reply, Err(CompatError::Transport(_))));
     Ok(())
@@ -391,43 +394,166 @@ async fn ami_firmware_is_sent_a_wildcard_if_match() -> Result<(), Box<dyn StdErr
 }
 
 #[test]
-async fn hpe_firmware_is_sent_the_resource_etag_instead_of_a_wildcard(
+async fn hpe_and_supermicro_firmware_are_sent_the_resource_etag_instead_of_a_wildcard(
 ) -> Result<(), Box<dyn StdError>> {
-    let server = MockServer::start().await;
-    let mut firmware = undated_firmware();
-    firmware["@odata.etag"] = json!(ETAG);
-    Mock::given(method("GET"))
-        .and(path(FIRMWARE))
-        .respond_with(ResponseTemplate::new(200).set_body_json(firmware))
-        .mount(&server)
-        .await;
-    Mock::given(method("PATCH"))
-        .and(path(FIRMWARE))
-        .and(header("if-match", ETAG))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("PATCH"))
-        .and(path(FIRMWARE))
-        .and(header("if-match", "*"))
-        .respond_with(ResponseTemplate::new(204))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let http = transport(&server)?;
-    let update = json!({ "Version": "1" });
+    for vendor in ["HPE", "Supermicro"] {
+        let server = MockServer::start().await;
+        let mut firmware = undated_firmware();
+        firmware["@odata.etag"] = json!(ETAG);
+        Mock::given(method("GET"))
+            .and(path(FIRMWARE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(firmware))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(FIRMWARE))
+            .and(header("if-match", ETAG))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path(FIRMWARE))
+            .and(header("if-match", "*"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let http = transport(&server)?;
+        let update = json!({ "Version": "1" });
 
-    let hpe: Layer = CompatBmc::new(http.clone(), platform("HPE"));
-    let reply = hpe
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
-        .await?;
-    assert!(matches!(reply, ModificationResponse::Empty));
-    let dell: Layer = CompatBmc::new(http, platform("Dell"));
-    let reply = dell
-        .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
-        .await?;
-    assert!(matches!(reply, ModificationResponse::Empty));
+        let refusing: Layer = CompatBmc::new(http.clone(), platform(vendor));
+        let reply = refusing
+            .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+            .await?;
+        assert!(matches!(reply, ModificationResponse::Empty), "{vendor}");
+        let dell: Layer = CompatBmc::new(http, platform("Dell"));
+        let reply = dell
+            .update::<_, SoftwareInventory>(&id(FIRMWARE), None, &update)
+            .await?;
+        assert!(matches!(reply, ModificationResponse::Empty), "{vendor}");
+        server.verify().await;
+    }
+    Ok(())
+}
+
+/// A Supermicro X14 BMC (firmware 01.06.01.00) expands `HostInterfaces`
+/// members without `@odata.etag`, sends the member's ETag only as an HTTP
+/// header on a direct GET, and answers `If-Match: *` with `412`.
+#[test]
+async fn a_supermicro_expanded_host_interface_is_patched_with_its_own_etag(
+) -> Result<(), Box<dyn StdError>> {
+    const ROOT: &str = "/redfish/v1";
+    const MANAGERS: &str = "/redfish/v1/Managers";
+    const MANAGER: &str = "/redfish/v1/Managers/1";
+    const HOST_INTERFACES: &str = "/redfish/v1/Managers/1/HostInterfaces";
+    const HOST_INTERFACE: &str = "/redfish/v1/Managers/1/HostInterfaces/1";
+    const MEMBER_ETAG: &str = "\"c25c38d4\"";
+    const COLLECTION_ETAG: &str = "\"748b3773\"";
+
+    let server = MockServer::start().await;
+    let interface = json!({
+        ODATA_ID: HOST_INTERFACE,
+        ODATA_TYPE: "#HostInterface.v1_3_2.HostInterface",
+        "Id": "1",
+        "Name": "HostInterface",
+        "InterfaceEnabled": false,
+    });
+    for (at, body, etag) in [
+        (
+            ROOT,
+            json!({
+                ODATA_ID: ROOT,
+                ODATA_TYPE: "#ServiceRoot.v1_15_0.ServiceRoot",
+                "Id": "RootService",
+                "Name": "Root Service",
+                "Vendor": "Supermicro",
+                "Managers": { ODATA_ID: MANAGERS },
+                "Links": { "Sessions": { ODATA_ID: format!("{ROOT}/SessionService/Sessions") } },
+            }),
+            None,
+        ),
+        (
+            MANAGERS,
+            json!({
+                ODATA_ID: MANAGERS,
+                ODATA_TYPE: "#ManagerCollection.ManagerCollection",
+                "Name": "Manager Collection",
+                "Members": [{ ODATA_ID: MANAGER }],
+            }),
+            None,
+        ),
+        (
+            MANAGER,
+            json!({
+                ODATA_ID: MANAGER,
+                ODATA_TYPE: "#Manager.v1_15_0.Manager",
+                "Id": "1",
+                "Name": "Manager",
+                "HostInterfaces": { ODATA_ID: HOST_INTERFACES },
+            }),
+            None,
+        ),
+        (
+            HOST_INTERFACES,
+            json!({
+                ODATA_ID: HOST_INTERFACES,
+                ODATA_TYPE: "#HostInterfaceCollection.HostInterfaceCollection",
+                "Name": "Host Interface Collection",
+                "Members": [interface.clone()],
+            }),
+            Some(COLLECTION_ETAG),
+        ),
+        (HOST_INTERFACE, interface.clone(), Some(MEMBER_ETAG)),
+    ] {
+        let mut reply = ResponseTemplate::new(200).set_body_json(body);
+        if let Some(etag) = etag {
+            reply = reply.insert_header("ETag", etag);
+        }
+        Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(reply)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("PATCH"))
+        .and(path(HOST_INTERFACE))
+        .and(header("if-match", MEMBER_ETAG))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(HOST_INTERFACE))
+        .respond_with(ResponseTemplate::new(412))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let root = ServiceRoot::new(transport(&server)?).await?;
+    let manager = root
+        .managers()
+        .await?
+        .ok_or("managers")?
+        .members()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or("manager")?;
+    let interface = manager
+        .host_interfaces()
+        .await?
+        .ok_or("host interfaces")?
+        .members()
+        .await?
+        .into_iter()
+        .next()
+        .ok_or("host interface")?;
+    let update = HostInterfaceUpdate::builder()
+        .with_interface_enabled(true)
+        .build();
+
+    interface.update(&update).await?;
     Ok(())
 }
 
