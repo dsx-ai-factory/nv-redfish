@@ -41,13 +41,10 @@ impl<B: Bmc> SecureBootDatabaseCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<SecureBootDatabaseCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|data| Self {
-                bmc: bmc.clone(),
-                data,
-            })
+        bmc.get_collection(nav).await.map(|data| Self {
+            bmc: bmc.clone(),
+            data,
+        })
     }
 
     /// List the databases in this collection.

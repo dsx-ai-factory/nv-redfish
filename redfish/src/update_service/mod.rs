@@ -166,7 +166,7 @@ impl<B: Bmc> UpdateService<B> {
         &self,
     ) -> Result<Option<Vec<SoftwareInventory<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.software_inventory {
-            let collection = self.bmc.expand_property(collection_ref).await?;
+            let collection = self.bmc.expand_collection(collection_ref).await?;
             let mut items = Vec::new();
             for item_ref in &collection.members {
                 items.push(SoftwareInventory::new(&self.bmc, item_ref).await?);

@@ -85,13 +85,10 @@ impl<B: Bmc> ControlCollection<B> {
         nav: &NavProperty<ControlCollectionSchema>,
     ) -> Result<Self, Error<B>> {
         // Read the collection from the BMC so members can be fetched later.
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|collection| Self {
-                bmc: bmc.clone(),
-                collection,
-            })
+        bmc.get_collection(nav).await.map(|collection| Self {
+            bmc: bmc.clone(),
+            collection,
+        })
     }
 
     /// Get the raw control collection schema data.

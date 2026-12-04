@@ -50,10 +50,7 @@ impl<B: Bmc> ComponentIntegrityCollection<B> {
         let Some(collection_ref) = &root.root.component_integrity else {
             return Ok(None);
         };
-        let data = collection_ref
-            .get(bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
+        let data = bmc.get_collection(collection_ref).await?;
         Ok(Some(Self {
             bmc: bmc.clone(),
             data,

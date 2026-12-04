@@ -60,7 +60,7 @@ impl<B: Bmc> FabricCollection<B> {
         let Some(collection_ref) = &root.root.fabrics else {
             return Ok(None);
         };
-        let collection = bmc.expand_property(collection_ref).await?;
+        let collection = bmc.expand_collection(collection_ref).await?;
         Ok(Some(Self {
             bmc: bmc.clone(),
             collection,

@@ -351,10 +351,7 @@ impl<B: Bmc> Chassis<B> {
     #[cfg(feature = "log-services")]
     pub async fn log_services(&self) -> Result<Option<Vec<LogService<B>>>, Error<B>> {
         if let Some(log_services_ref) = &self.data.log_services {
-            let log_services_collection = log_services_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let log_services_collection = self.bmc.get_collection(log_services_ref).await?;
 
             let mut log_services = Vec::new();
             for m in &log_services_collection.members {
@@ -426,10 +423,7 @@ impl<B: Bmc> Chassis<B> {
     #[cfg(feature = "sensors")]
     pub async fn sensor_links(&self) -> Result<Option<Vec<SensorLink<B>>>, Error<B>> {
         if let Some(sensors_collection) = &self.data.sensors {
-            let sc = sensors_collection
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let sc = self.bmc.get_collection(sensors_collection).await?;
             let mut sensor_data = Vec::with_capacity(sc.members.len());
             for sensor in &sc.members {
                 sensor_data.push(SensorLink::new(

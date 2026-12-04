@@ -46,12 +46,12 @@ pub(crate) async fn chassis_fetch_links<B: Bmc>(
         return Ok(None);
     };
     // Convert link to OEM format:
-    NavProperty::<LiteonPowerSupplyCollectionSchema>::new_reference(
-        power_supplies.odata_id().clone(),
+    bmc.get_collection(
+        &NavProperty::<LiteonPowerSupplyCollectionSchema>::new_reference(
+            power_supplies.odata_id().clone(),
+        ),
     )
-    .get(bmc.as_ref())
     .await
-    .map_err(Error::from)
     .map(|v| {
         v.members
             .iter()
