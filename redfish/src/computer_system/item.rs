@@ -53,7 +53,7 @@ use crate::computer_system::Processor;
 #[cfg(feature = "secure-boot")]
 use crate::computer_system::SecureBoot;
 #[cfg(feature = "storages")]
-use crate::computer_system::Storage;
+use crate::computer_system::{Storage, StorageCollection};
 #[cfg(feature = "ethernet-interfaces")]
 use crate::ethernet_interface::EthernetInterfaceCollection;
 #[cfg(feature = "log-services")]
@@ -434,6 +434,27 @@ impl<B: Bmc> ComputerSystem<B> {
         }
     }
 
+    /// Get the storage collection associated with this system.
+    ///
+    /// Returns `Ok(None)` when the storage link is absent. Use
+    /// [`StorageCollection::member_links`] to inspect member identifiers and
+    /// fetch individual controllers lazily, or [`StorageCollection::members`]
+    /// to fetch all controllers eagerly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if fetching the storage collection fails.
+    #[cfg(feature = "storages")]
+    pub async fn storage_collection(&self) -> Result<Option<StorageCollection<B>>, Error<B>> {
+        if let Some(storage_ref) = &self.data.storage {
+            StorageCollection::new(&self.bmc, storage_ref)
+                .await
+                .map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Get storage controllers associated with this system.
     ///
     /// Fetches the storage collection and returns a list of [`Storage`] handles.
@@ -444,9 +465,7 @@ impl<B: Bmc> ComputerSystem<B> {
     /// Returns an error if fetching storage data fails.
     #[cfg(feature = "storages")]
     pub async fn storage_controllers(&self) -> Result<Option<Vec<Storage<B>>>, Error<B>> {
-        if let Some(storage_ref) = &self.data.storage {
-            use crate::computer_system::storage::StorageCollection;
-            let storage_collection = StorageCollection::new(&self.bmc, storage_ref).await?;
+        if let Some(storage_collection) = self.storage_collection().await? {
             storage_collection.members().await.map(Some)
         } else {
             Ok(None)
