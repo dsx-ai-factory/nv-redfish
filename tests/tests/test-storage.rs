@@ -285,3 +285,55 @@ async fn controllers_absent_when_not_advertised() -> Result<(), Box<dyn StdError
     assert!(storage.controllers().await?.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn storage_collection_member_links_allow_independent_fetches() -> Result<(), Box<dyn StdError>>
+{
+    let bmc = Arc::new(Bmc::default());
+    bmc.expect(Expect::get(ODataId::service_root(), service_root_payload()));
+    let root = ServiceRoot::new(bmc.clone()).await?;
+
+    bmc.expect(Expect::expand(SYSTEMS_ID, system_collection_payload()));
+    let system = root
+        .systems()
+        .await?
+        .expect("Systems is advertised")
+        .members()
+        .await?
+        .into_iter()
+        .next()
+        .expect("system exists");
+
+    let boss_id = "/redfish/v1/Systems/Self/Storage/BOSS.SL.16-1";
+    bmc.expect(Expect::expand(
+        STORAGE_COLLECTION_ID,
+        json!({
+            ODATA_ID: STORAGE_COLLECTION_ID,
+            ODATA_TYPE: "#StorageCollection.StorageCollection",
+            "Name": "Storage",
+            "Members": [
+                { ODATA_ID: boss_id },
+                { ODATA_ID: STORAGE_ID }
+            ]
+        }),
+    ));
+    let collection = system
+        .storage_collection()
+        .await?
+        .expect("Storage is advertised");
+    let links = collection.member_links();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].odata_id().to_string(), boss_id);
+    assert_eq!(links[1].odata_id().to_string(), STORAGE_ID);
+
+    // A failing controller detail fetch does not discard its link or affect other members.
+    bmc.expect(Expect::get(boss_id, json!({})));
+    assert!(links[0].fetch().await.is_err());
+    assert_eq!(links[0].odata_id().to_string(), boss_id);
+
+    bmc.expect(Expect::get(STORAGE_ID, ami_storage_payload()));
+    let upgraded = links[1].upgrade::<Storage<Bmc>>().await?;
+    assert_eq!(upgraded.raw().odata_id.to_string(), STORAGE_ID);
+    assert_eq!(upgraded.raw().drives.as_ref().map(Vec::len), Some(1));
+    Ok(())
+}
