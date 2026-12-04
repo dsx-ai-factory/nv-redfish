@@ -239,19 +239,25 @@ where
         self.last_now = now;
         self.refill(now);
 
-        let previous_due_hint = self.last_due_child_hint.take();
-
         // In debt no admission gate can be covered: skip the subtree
         // walk and wake when the debt clears to refresh the child's cost.
         // Without a finite recovery ETA fall through to the full walk,
         // so the child's own wake hint and clocks are preserved.
         if self.scaled_balance < 0 {
             if let Some(eta) = self.covered_at(CostUnits::ZERO) {
+                self.last_due_child_hint = None;
+
                 return Readiness::not_ready(Some(eta));
             }
         }
+
+        // Read the previous hint and saved scan time only when admission
+        // is blocked to reduce register pressure during the child scan.
         let child = self.inner.update_ready(now);
+
         if !child.ready {
+            self.last_due_child_hint = None;
+
             return child;
         }
 
@@ -261,7 +267,10 @@ where
         // becomes debt.
         let gate = CostUnits::new(cost.get().min(self.cfg.capacity.get()));
         self.admission_cost = gate;
+
         if self.covers(gate) {
+            self.last_due_child_hint = None;
+
             Readiness {
                 ready: true,
                 next_update_at: child.next_update_at,
@@ -269,11 +278,20 @@ where
             }
         } else {
             let child_at = match child.next_update_at {
-                Some(at) if at <= now => {
-                    self.last_due_child_hint = Some(at);
-                    (previous_due_hint != Some(at)).then_some(at)
+                Some(at) if at <= self.last_now => {
+                    if self.last_due_child_hint == Some(at) {
+                        None
+                    } else {
+                        self.last_due_child_hint = Some(at);
+
+                        Some(at)
+                    }
                 }
-                hint => hint,
+                hint => {
+                    self.last_due_child_hint = None;
+
+                    hint
+                }
             };
 
             let next_update_at = match (child_at, self.covered_at(gate)) {
