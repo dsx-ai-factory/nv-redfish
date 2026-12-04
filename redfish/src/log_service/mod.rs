@@ -85,7 +85,7 @@ impl<B: Bmc> LogService<B> {
     /// - Fetching log entries data fails
     pub async fn entries(&self) -> Result<Option<Vec<Arc<LogEntry>>>, Error<B>> {
         if let Some(entries_ref) = &self.data.entries {
-            let entries_collection = self.bmc.expand_property(entries_ref).await?;
+            let entries_collection = self.bmc.expand_collection(entries_ref).await?;
             self.expand_entries(&entries_collection.members)
                 .await
                 .map(Some)
@@ -106,10 +106,7 @@ impl<B: Bmc> LogService<B> {
         filter: nv_redfish_core::FilterQuery,
     ) -> Result<Option<Vec<Arc<LogEntry>>>, Error<B>> {
         if let Some(entries_ref) = &self.data.entries {
-            let entries_collection = entries_ref
-                .filter(self.bmc.as_ref(), filter)
-                .await
-                .map_err(Error::from)?;
+            let entries_collection = self.bmc.filter_collection(entries_ref, filter).await?;
 
             self.expand_entries(&entries_collection.members)
                 .await

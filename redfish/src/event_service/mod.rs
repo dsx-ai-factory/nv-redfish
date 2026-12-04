@@ -31,6 +31,7 @@ use nv_redfish_core::BmcError as _;
 use nv_redfish_core::BmcErrorClass;
 use nv_redfish_core::BoxTryStream;
 use nv_redfish_core::EntityTypeRef;
+use nv_redfish_core::NavProperty;
 use nv_redfish_core::ODataETag;
 use nv_redfish_core::ODataId;
 use nv_redfish_core::StreamEvent;
@@ -160,10 +161,10 @@ impl<B: Bmc> EventService<B> {
         // snapshot can predate a destination created after EventService was read.
         let collection = self
             .bmc
-            .as_ref()
-            .get::<Subscriptions>(&subscriptions.odata_id)
-            .await
-            .map_err(Error::from)?;
+            .get_collection(&NavProperty::<Subscriptions>::new_reference(
+                subscriptions.odata_id.clone(),
+            ))
+            .await?;
 
         let mut listed = Vec::with_capacity(collection.members.len());
 

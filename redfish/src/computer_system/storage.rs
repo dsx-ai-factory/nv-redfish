@@ -132,10 +132,7 @@ impl<B: Bmc> Storage<B> {
     /// Returns an error if fetching the collection or a member fails.
     pub async fn controllers(&self) -> Result<Option<Vec<StorageController<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.controllers {
-            let collection = collection_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let collection = self.bmc.get_collection(collection_ref).await?;
             let mut controllers = Vec::with_capacity(collection.members.len());
             for m in &collection.members {
                 let data = m.get(self.bmc.as_ref()).await.map_err(Error::from)?;
@@ -245,10 +242,12 @@ impl<B: Bmc> VolumeCollection<B> {
     ///
     /// Returns an error if the collection or a member cannot be fetched.
     pub async fn members(&self) -> Result<Vec<Volume<B>>, Error<B>> {
-        let collection = NavProperty::<VolumeCollectionSchema>::new_reference(self.id.clone())
-            .get(self.bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
+        let collection = self
+            .bmc
+            .get_collection(&NavProperty::<VolumeCollectionSchema>::new_reference(
+                self.id.clone(),
+            ))
+            .await?;
         let mut volumes = Vec::with_capacity(collection.members.len());
         for member in &collection.members {
             let data = member.get(self.bmc.as_ref()).await.map_err(Error::from)?;

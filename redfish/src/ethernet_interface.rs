@@ -45,7 +45,7 @@ impl<B: Bmc> EthernetInterfaceCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<EthernetInterfaceCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
