@@ -54,7 +54,9 @@ impl<'a> RootEvidence<'a> {
         }
     }
 
-    fn vendor_is(&self, vendor: &str) -> bool {
+    /// Whether the root's `Vendor` is exactly `vendor`.
+    #[must_use]
+    pub fn vendor_is(&self, vendor: &str) -> bool {
         self.vendor == Some(vendor)
     }
 
@@ -163,6 +165,7 @@ const RULES: &[Rule] = &[
         quirks: &[
             Quirk::PasswordExpirationWithoutSeconds,
             Quirk::AnnotationOnlyUpdateReply,
+            Quirk::InvalidChassisUuidField,
         ],
     },
     // The H100 Viking.
@@ -274,12 +277,6 @@ const RULES: &[Rule] = &[
     Rule {
         covers: |root| root.vendor.is_none() && root.redfish_version_is("1.9.0"),
         quirks: &[Quirk::PowerShelfStates],
-    },
-    // Lenovo XClarity Controller (no AMI OEM object), e.g. SR680a V3 with an HGX
-    // baseboard: HGX ConnectX/IRoT chassis report UUID "STATIC:514:<n>".
-    Rule {
-        covers: |root| root.vendor_is("Lenovo") && !root.ami_oem,
-        quirks: &[Quirk::InvalidChassisUuidField],
     },
 ];
 

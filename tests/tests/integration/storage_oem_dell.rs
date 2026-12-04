@@ -23,6 +23,7 @@ use nv_redfish::oem::dell::OperationApplyTime;
 use nv_redfish::schema::volume::{LinksCreate, RaidType, VolumeCreate};
 use nv_redfish::{Error, ServiceRoot};
 use nv_redfish_core::{ModificationResponse, ODataId, Reference, ReferenceLeaf};
+use nv_redfish_quirks::RootEvidence;
 use nv_redfish_tests::{assert_empty, assert_task, async_task, Bmc, Expect, ODATA_ID, ODATA_TYPE};
 use serde_json::{json, Value};
 
@@ -177,9 +178,7 @@ async fn storage_from_vendor(
     vendor: Option<&str>,
     oem_actions: Option<Value>,
 ) -> Result<Storage<Bmc>, Box<dyn StdError>> {
-    let is_dell = vendor
-        .map(|v| v.to_lowercase().contains("dell"))
-        .unwrap_or(false);
+    let is_dell = RootEvidence::from_root(&json!({ "Vendor": vendor })).vendor_is("Dell");
     let root_id = ODataId::service_root();
     bmc.expect(Expect::get(&root_id, service_root_payload(vendor)));
     let root = ServiceRoot::new(bmc.clone()).await?;

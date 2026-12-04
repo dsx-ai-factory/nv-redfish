@@ -73,7 +73,7 @@ async fn list_dell_fw_inventores() -> Result<(), Box<dyn StdError>> {
     bmc.expect(Expect::get(
         &fw_inventories_id,
         json!({
-            ODATA_ID: &fw_inventory_id,
+            ODATA_ID: &fw_inventories_id,
             ODATA_TYPE: &SW_INVENTORIES_DATA_TYPE,
             "Name": "Firmware Inventory Collection",
             "Members": [

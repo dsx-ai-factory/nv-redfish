@@ -40,6 +40,7 @@ use nv_redfish_core::EntityTypeRef;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::NavProperty;
 use nv_redfish_core::ODataId;
+use nv_redfish_quirks::RootEvidence;
 use nv_redfish_tests::json_merge;
 use nv_redfish_tests::Bmc;
 use nv_redfish_tests::Expect;
@@ -827,7 +828,7 @@ async fn account_fixture_with_config(
     slots: &[(u32, bool, &str)],
     config: AccountServiceConfig,
 ) -> TestResult<(Arc<Bmc>, String, AccountCollection<Bmc>)> {
-    let is_dell = vendor.to_lowercase().contains("dell");
+    let is_dell = RootEvidence::from_root(&json!({ "Vendor": vendor })).vendor_is("Dell");
     let bmc = Arc::new(Bmc::default());
     let root_id = ODataId::service_root();
     let account_service =
@@ -1208,7 +1209,7 @@ async fn create_account_slot_defined_skips_response_parse_errors() -> TestResult
     .await?;
 
     bmc.expect(Expect::get(
-        &unreadable_candidate_id,
+        &unreadable_member_id,
         json!({ "malformed": true }),
     ));
 
