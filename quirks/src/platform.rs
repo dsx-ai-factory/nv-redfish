@@ -32,8 +32,9 @@ pub struct RootEvidence<'a> {
     pub product: Option<&'a str>,
     /// The root's `RedfishVersion`.
     pub redfish_version: Option<&'a str>,
-    /// The root's `Oem.Ami.RtpVersion`, which the GB300 host BMC exposes
-    /// and other AMI BMCs do not.
+    /// The root's `Oem.Ami.RtpVersion`, the version of AMI's Redfish
+    /// Technology Pack: 13.09.1 on the GB300 host BMC, 13.06 on a Gigabyte
+    /// HGX B300 host BMC.
     pub ami_rtp_version: Option<&'a str>,
     /// Whether the root carries an `Oem.Ami` object, as Lenovo trays
     /// running AMI firmware do under their own vendor.
@@ -92,7 +93,9 @@ enum Quirk {
     MissingUpdateServiceNameField,
     CertificateTypeWrongPemChainCase,
     ComputerSystemsWrongLastResetTime,
+    ComputerSystemsWrongBootProgressLastStateTime,
     EmptyNetworkAdapterControllers,
+    EmptyPcieInterface,
     SseNoMemberId,
     SseEmptyLogEntry,
     SseWrongTimestampOffset,
@@ -142,6 +145,7 @@ const RULES: &[Rule] = &[
             Quirk::FwInventoryWrongReleaseDate,
             Quirk::JobLocationInCreateResponse,
             Quirk::ComputerSystemsWrongLastResetTime,
+            Quirk::ComputerSystemsWrongBootProgressLastStateTime,
             Quirk::EmptyNetworkAdapterControllers,
             Quirk::SseWrongTimestampOffset,
             Quirk::InvalidChassisUuidField,
@@ -166,6 +170,7 @@ const RULES: &[Rule] = &[
             Quirk::PasswordExpirationWithoutSeconds,
             Quirk::AnnotationOnlyUpdateReply,
             Quirk::InvalidChassisUuidField,
+            Quirk::EmptyPcieInterface,
         ],
     },
     // The H100 Viking.
@@ -189,6 +194,13 @@ const RULES: &[Rule] = &[
     // the OEM `RtpVersion` its service root exposes.
     Rule {
         covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.09.1"),
+        quirks: &[Quirk::ExpandIsNotWorkingProperly],
+    },
+    // A Gigabyte HGX B300 host BMC on AMI firmware (Redfish 1.15.1), told
+    // apart from other AMI BMCs by the OEM `RtpVersion` its service root
+    // exposes.
+    Rule {
+        covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.06"),
         quirks: &[Quirk::ExpandIsNotWorkingProperly],
     },
     // NVIDIA's BMC firmware.
@@ -251,6 +263,17 @@ const RULES: &[Rule] = &[
             Quirk::AcceptedUpdateWithoutTask,
             Quirk::AcceptedActionWithoutTask,
         ],
+    },
+    // Supermicro's own BMC firmware. Its GB NVL trays run OpenBMC under the
+    // same vendor and are excluded by product.
+    Rule {
+        covers: |root| {
+            root.vendor_is("Supermicro")
+                && !["GB BMC", "GB200 NVL", "GB NVL"]
+                    .iter()
+                    .any(|product| root.product_is(product))
+        },
+        quirks: &[Quirk::RejectsWildcardEtag],
     },
     // BlueField-4 DPUs, which some firmware names by board, `B4240V`.
     Rule {
@@ -420,11 +443,24 @@ impl BmcQuirks {
         self.has(Quirk::ComputerSystemsWrongLastResetTime)
     }
 
+    /// iDRAC sends `BootProgress.LastStateTime` as `00:00:00Z` while the
+    /// host is off. That is not a `DateTimeOffset`.
+    pub(crate) fn computer_systems_wrong_boot_progress_last_state_time(&self) -> bool {
+        self.has(Quirk::ComputerSystemsWrongBootProgressLastStateTime)
+    }
+
     /// iDRAC reports `Controllers` on an empty network adapter slot as
     /// `{}`. The schema types it as a collection, so the empty value is
     /// `[]`.
     pub(crate) fn bug_empty_network_adapter_controllers(&self) -> bool {
         self.has(Quirk::EmptyNetworkAdapterControllers)
+    }
+
+    /// Lenovo XCC 3 reports `PCIeInterface` as `""` on a PCIe device without
+    /// one, such as the Intel VROC RAID controller. The schema types it as
+    /// an object, so one such device fails the whole PCIe device collection.
+    pub(crate) fn bug_empty_pcie_interface(&self) -> bool {
+        self.has(Quirk::EmptyPcieInterface)
     }
 
     /// Event records in the SSE payload omit `MemberId`.
@@ -518,8 +554,9 @@ impl BmcQuirks {
     /// `$expand` responses drop required fields (`Id`, `Name`,
     /// `ChassisType`) from embedded members while the standalone GETs are
     /// complete, so expansion is not used and each member is fetched on its
-    /// own. Seen on the Viking, Dell XE9780 and on GB300 host BMCs with AMI
-    /// or NVIDIA firmware.
+    /// own. Seen on the Viking, and on GB300 host BMCs with AMI or NVIDIA
+    /// firmware. A Gigabyte HGX B300 host BMC on AMI firmware also inlines
+    /// chassis members without `Name`, `Model` and `SerialNumber`.
     #[must_use]
     pub fn expand_is_not_working_properly(&self) -> bool {
         self.has(Quirk::ExpandIsNotWorkingProperly)
@@ -537,9 +574,11 @@ impl BmcQuirks {
         self.has(Quirk::RejectsOwnEtag)
     }
 
-    /// HPE iLO answers `If-Match: *` with `412` and leaves `@odata.etag` out
-    /// of members it expands inline, so a write without an ETag reads the
-    /// resource on its own for one first. Seen on iLO 5 and iLO 6.
+    /// HPE iLO and Supermicro answer `If-Match: *` with `412` and leave
+    /// `@odata.etag` out of members they expand inline, so a write without
+    /// an ETag reads the resource on its own for one first. Seen on iLO 5,
+    /// iLO 6, and a Supermicro X14 BMC (firmware 01.06.01.00) for
+    /// `HostInterfaces/1`.
     pub(crate) fn bug_rejects_wildcard_etag(&self) -> bool {
         self.has(Quirk::RejectsWildcardEtag)
     }
@@ -626,6 +665,7 @@ mod tests {
                     Quirk::FwInventoryWrongReleaseDate,
                     Quirk::JobLocationInCreateResponse,
                     Quirk::ComputerSystemsWrongLastResetTime,
+                    Quirk::ComputerSystemsWrongBootProgressLastStateTime,
                     Quirk::EmptyNetworkAdapterControllers,
                     Quirk::SseWrongTimestampOffset,
                     Quirk::InvalidChassisUuidField,
@@ -661,6 +701,14 @@ mod tests {
                 json!({ "Vendor": "AMI", "Oem": { "Ami": { "RtpVersion": "13.09.1" } } }),
                 &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
             ),
+            (
+                json!({
+                    "Vendor": "AMI",
+                    "RedfishVersion": "1.15.1",
+                    "Oem": { "Ami": { "RtpVersion": "13.06" } }
+                }),
+                &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
+            ),
             (json!({ "Vendor": "AMI" }), &[Quirk::RejectsOwnEtag]),
             (
                 json!({ "Vendor": "Lenovo", "Oem": { "Ami": {} } }),
@@ -675,6 +723,7 @@ mod tests {
                     Quirk::PasswordExpirationWithoutSeconds,
                     Quirk::AnnotationOnlyUpdateReply,
                     Quirk::InvalidChassisUuidField,
+                    Quirk::EmptyPcieInterface,
                 ],
             ),
             (
@@ -730,6 +779,14 @@ mod tests {
             ),
             (
                 json!({ "Vendor": "Supermicro" }),
+                &[
+                    Quirk::AcceptedUpdateWithoutTask,
+                    Quirk::AcceptedActionWithoutTask,
+                    Quirk::RejectsWildcardEtag,
+                ],
+            ),
+            (
+                json!({ "Vendor": "Supermicro", "Product": "GB NVL" }),
                 &[
                     Quirk::AcceptedUpdateWithoutTask,
                     Quirk::AcceptedActionWithoutTask,

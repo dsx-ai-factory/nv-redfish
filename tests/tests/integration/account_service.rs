@@ -430,6 +430,7 @@ async fn update_accepted_without_task_is_empty_only_on_supermicro() -> TestResul
             json!({
                 ODATA_ID: &service_id,
                 ODATA_TYPE: ACCOUNT_SERVICE_DATA_TYPE,
+                "@odata.etag": "\"1\"",
                 "Id": "AccountService",
                 "Name": "AccountService",
             }),

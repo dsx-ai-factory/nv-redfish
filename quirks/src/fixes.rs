@@ -184,6 +184,24 @@ pub fn normalize_empty_network_adapter_controllers(mut v: Value) -> Value {
     v
 }
 
+// `PCIeInterface` is a complex type, but Lenovo XCC 3 reports `""` on
+// devices without one, such as the Intel VROC RAID controller; the field
+// is removed. An interface object is left as it came.
+pub fn remove_empty_pcie_interface(v: Value) -> Value {
+    if let Value::Object(mut obj) = v {
+        if obj
+            .get("PCIeInterface")
+            .and_then(Value::as_str)
+            .is_some_and(str::is_empty)
+        {
+            obj.remove("PCIeInterface");
+        }
+        Value::Object(obj)
+    } else {
+        v
+    }
+}
+
 // `LastResetTime` is an `Edm.DateTimeOffset`, but some systems put
 // `0000-00-00T00:00:00+00:00` there, which does not conform to its ABNF;
 // the field is removed.
@@ -198,6 +216,24 @@ pub fn remove_wrong_last_reset_time(v: Value) -> Value {
     } else {
         v
     }
+}
+
+// `BootProgress.LastStateTime` is an `Edm.DateTimeOffset`. iDRAC sends
+// `00:00:00Z` while the host is off. A value that does not parse as a date is
+// removed. A valid date is kept.
+pub fn remove_wrong_boot_progress_last_state_time(mut v: Value) -> Value {
+    if let Value::Object(ref mut obj) = v {
+        if let Some(Value::Object(ref mut progress)) = obj.get_mut("BootProgress") {
+            let is_invalid = progress
+                .get("LastStateTime")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.parse::<EdmDateTimeOffset>().is_err());
+            if is_invalid {
+                progress.remove("LastStateTime");
+            }
+        }
+    }
+    v
 }
 
 // `PasswordExpiration` is an `Edm.DateTimeOffset`, which needs seconds, but
@@ -339,6 +375,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Only a `LastStateTime` that is not a date is removed.
+    #[test]
+    fn boot_progress_last_state_time_is_removed_only_when_not_a_date() {
+        let system =
+            |time: &str| json!({ "BootProgress": { "LastState": "None", "LastStateTime": time } });
+        for invalid in [
+            "00:00:00Z",
+            "00:00:00+00:00",
+            "0000-00-00T00:00:00+00:00",
+            "",
+        ] {
+            let fixed = remove_wrong_boot_progress_last_state_time(system(invalid));
+            assert_eq!(
+                fixed,
+                json!({ "BootProgress": { "LastState": "None" } }),
+                "{invalid}"
+            );
+        }
+        let valid = system("2026-12-01T22:41:50+00:00");
+        assert_eq!(
+            remove_wrong_boot_progress_last_state_time(valid.clone()),
+            valid
+        );
+    }
 
     /// The upload URI is added where the update service advertises none or
     /// an empty one; an advertised URI is left as it came.

@@ -144,41 +144,34 @@ impl Display for Error {
 
 impl StdError for Error {}
 
-// Conversion duration to the standard duration. Can return error if
-// value cannot be represented by EdmDuration (Example: negative
-// durations). If EdmDuration fraction of seconds is less than
-// nanoseconds then duration will be rounded to the closes nanosecond.
+/// Converts to the nearest nanosecond, with ties rounded to even.
+///
+/// # Errors
+///
+/// Returns [`Error::CannotConvertNegativeEdmDuration`] for negative durations and
+/// [`Error::ValueTooBig`] when the rounded duration exceeds [`std::time::Duration::MAX`].
 impl TryFrom<EdmDuration> for StdDuration {
     type Error = Error;
 
-    fn try_from(v: EdmDuration) -> Result<Self, Error> {
-        if v.0.is_sign_negative() {
+    fn try_from(duration: EdmDuration) -> Result<Self, Error> {
+        const NANOSECOND_DECIMAL_PLACES: u32 = 9;
+        const NANOS_PER_SECOND: u32 = 10_u32.pow(NANOSECOND_DECIMAL_PLACES);
+
+        if duration.0.is_sign_negative() {
             return Err(Error::CannotConvertNegativeEdmDuration);
         }
-        if v.0.is_integer() {
-            let p = u64::try_from(v.0).map_err(|_| Error::ValueTooBig)?;
-            return Ok(Self::from_secs(p));
-        }
-        let v =
-            v.0.checked_mul(Decimal::ONE_THOUSAND)
-                .ok_or(Error::ValueTooBig)?;
-        if v.is_integer() {
-            let p = u64::try_from(v).map_err(|_| Error::ValueTooBig)?;
-            return Ok(Self::from_millis(p));
-        }
-        let v = v
-            .checked_mul(Decimal::ONE_THOUSAND)
+
+        let whole_seconds = duration.0.to_u64().ok_or(Error::ValueTooBig)?;
+
+        let fractional_seconds = duration.0.fract().round_dp(NANOSECOND_DECIMAL_PLACES);
+
+        let nanoseconds = (fractional_seconds * Decimal::from(NANOS_PER_SECOND))
+            .to_u64()
             .ok_or(Error::ValueTooBig)?;
-        if v.is_integer() {
-            let p = u64::try_from(v).map_err(|_| Error::ValueTooBig)?;
-            return Ok(Self::from_micros(p));
-        }
-        let v = v
-            .checked_mul(Decimal::ONE_THOUSAND)
-            .ok_or(Error::ValueTooBig)?
-            .round();
-        let p = u64::try_from(v).map_err(|_| Error::ValueTooBig)?;
-        Ok(Self::from_nanos(p))
+
+        Self::from_secs(whole_seconds)
+            .checked_add(Self::from_nanos(nanoseconds))
+            .ok_or(Error::ValueTooBig)
     }
 }
 
@@ -362,6 +355,46 @@ mod tests {
         assert!(EdmDuration::from_str("PT1X").is_err());
         assert!(EdmDuration::from_str("-P").is_err());
         assert!(EdmDuration::from_str("P1000000000000000000000000000D").is_err());
+    }
+
+    #[test]
+    fn converts_to_std_duration() {
+        for (input, expected) in [
+            ("PT0S", StdDuration::ZERO),
+            (
+                "PT20000000000.000000001S",
+                StdDuration::new(20_000_000_000, 1),
+            ),
+            ("PT1.0000000005S", StdDuration::from_secs(1)),
+            ("PT1.0000000015S", StdDuration::new(1, 2)),
+            ("PT1.9999999995S", StdDuration::from_secs(2)),
+            ("PT18446744073709551615.999999999S", StdDuration::MAX),
+        ] {
+            let actual = input
+                .parse::<EdmDuration>()
+                .and_then(StdDuration::try_from)
+                .expect(input);
+
+            assert_eq!(actual, expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn rejects_unrepresentable_std_durations() -> Result<(), Error> {
+        let negative = EdmDuration::from_str("-PT0.0000000001S")?;
+        let overflow = EdmDuration::from_str("PT18446744073709551616S")?;
+
+        assert!(matches!(
+            StdDuration::try_from(negative),
+            Err(Error::CannotConvertNegativeEdmDuration)
+        ));
+
+        assert!(matches!(
+            StdDuration::try_from(overflow),
+            Err(Error::ValueTooBig)
+        ));
+
+        Ok(())
     }
 
     #[test]

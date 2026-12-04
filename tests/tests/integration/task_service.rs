@@ -39,6 +39,12 @@ const TASK_PATH: &str = "/redfish/v1/TaskService/Tasks/42";
 async fn task_link_fetch_exposes_schema_fields() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
 
+    let valid_tasks = [
+        (TASK_PATH, None),
+        ("/redfish/v1/TaskService/TaskMonitors/42", Some(TASK_PATH)),
+        ("/redfish/v1/TaskService/Tasks/43", Some(TASK_PATH)),
+    ];
+
     bmc.expect(Expect::get(
         "/redfish/v1",
         json!({
@@ -70,22 +76,24 @@ async fn task_link_fetch_exposes_schema_fields() -> Result<(), Box<dyn StdError>
         }),
     ));
 
-    bmc.expect(Expect::get(
-        TASK_PATH,
-        json!({
-            ODATA_ID: TASK_PATH,
-            ODATA_TYPE: "#Task.v1_4_3.Task",
-            "Id": "42",
-            "Name": "Task 42",
-            "TaskState": "Running",
-            "TaskStatus": "OK",
-            "PercentComplete": 55,
-            "Messages": [{
-                "MessageId": "Base.1.0.TaskMessage",
-                "Message": "Task message."
-            }]
-        }),
-    ));
+    for _ in valid_tasks {
+        bmc.expect(Expect::get(
+            TASK_PATH,
+            json!({
+                ODATA_ID: TASK_PATH,
+                ODATA_TYPE: "#Task.v1_4_3.Task",
+                "Id": "42",
+                "Name": "Task 42",
+                "TaskState": "Running",
+                "TaskStatus": "OK",
+                "PercentComplete": 55,
+                "Messages": [{
+                    "MessageId": "Base.1.0.TaskMessage",
+                    "Message": "Task message."
+                }]
+            }),
+        ));
+    }
 
     let root = ServiceRoot::new(bmc).await?;
     let task_service = root
@@ -93,62 +101,61 @@ async fn task_link_fetch_exposes_schema_fields() -> Result<(), Box<dyn StdError>
         .await?
         .ok_or_else(|| IoError::new(ErrorKind::NotFound, "expected task service"))?;
 
-    let invalid_task = AsyncTask {
-        location: ODataId::from(
-            "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/1".to_string(),
-        )
-        .into(),
-        retry_after: None,
-        task: None,
-    };
+    for (location, task) in valid_tasks {
+        let async_task = AsyncTask {
+            location: ODataId::from(location.to_string()).into(),
+            retry_after: None,
+            task: task.map(|uri| ODataId::from(uri.to_string())),
+        };
 
-    let Err(error) = task_service.task_link(invalid_task) else {
-        return Err(String::from("expected invalid task location").into());
-    };
+        let task_link = task_service.task_link(async_task)?;
 
-    assert_eq!(
-        error.to_string(),
-        "Task location /redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/1 is not in TaskService Tasks collection /redfish/v1/TaskService/Tasks"
-    );
+        assert_eq!(task_link.odata_id().to_string(), TASK_PATH);
 
-    let collection_task = AsyncTask {
-        location: ODataId::from("/redfish/v1/TaskService/Tasks".to_string()).into(),
-        retry_after: None,
-        task: None,
-    };
+        let task = task_link.fetch().await?;
 
-    let Err(error) = task_service.task_link(collection_task) else {
-        return Err(String::from("expected collection location to be invalid").into());
-    };
+        assert_eq!(task.task_state, Some(TaskState::Running));
+        assert_eq!(task.task_status, Some(TaskStatus::Ok));
+        assert_eq!(task.percent_complete.flatten(), Some(55));
 
-    assert_eq!(
-        error.to_string(),
-        "Task location /redfish/v1/TaskService/Tasks is not in TaskService Tasks collection /redfish/v1/TaskService/Tasks"
-    );
+        let messages = task
+            .messages
+            .iter()
+            .flatten()
+            .filter_map(|message| message.message.as_deref())
+            .collect::<Vec<_>>();
 
-    let async_task = AsyncTask {
-        location: ODataId::from(TASK_PATH.to_string()).into(),
-        retry_after: None,
-        task: None,
-    };
+        assert_eq!(messages, vec!["Task message."]);
+    }
 
-    let task_link = task_service.task_link(async_task)?;
-    assert_eq!(task_link.odata_id().to_string(), TASK_PATH);
+    let invalid_location = "/redfish/v1/Managers/iDRAC.Embedded.1/Oem/Dell/Jobs/1";
+    let collection_location = "/redfish/v1/TaskService/Tasks";
 
-    let task = task_link.fetch().await?;
+    for (location, task, expected_location) in [
+        (invalid_location, None, invalid_location),
+        (collection_location, None, collection_location),
+        (TASK_PATH, Some(invalid_location), invalid_location),
+        (TASK_PATH, Some(collection_location), collection_location),
+    ] {
+        let async_task = AsyncTask {
+            location: ODataId::from(location.to_string()).into(),
+            retry_after: None,
+            task: task.map(|uri| ODataId::from(uri.to_string())),
+        };
 
-    assert_eq!(task.task_state, Some(TaskState::Running));
-    assert_eq!(task.task_status, Some(TaskStatus::Ok));
-    assert_eq!(task.percent_complete.flatten(), Some(55));
+        let result = task_service.task_link(async_task);
 
-    let messages = task
-        .messages
-        .iter()
-        .flatten()
-        .filter_map(|message| message.message.as_deref())
-        .collect::<Vec<_>>();
+        let Err(error) = result else {
+            return Err(format!("expected invalid task location: {expected_location}").into());
+        };
 
-    assert_eq!(messages, vec!["Task message."]);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Task location {expected_location} is not in TaskService Tasks collection /redfish/v1/TaskService/Tasks"
+            )
+        );
+    }
 
     Ok(())
 }
