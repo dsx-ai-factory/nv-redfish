@@ -436,11 +436,13 @@ impl<B: Bmc> ComputerSystem<B> {
 
     /// Get the storage collection associated with this system.
     ///
-    /// Reads the collection without `$expand`, so no member record is fetched
-    /// or decoded until requested. Returns `Ok(None)` when the storage link is
-    /// absent. Use [`StorageCollection::member_links`] to inspect member
-    /// identifiers and fetch individual controllers lazily, or
-    /// [`StorageCollection::members`] to fetch all controllers.
+    /// Reads the collection without `$expand`, so reference-only members are
+    /// not fetched until requested. Embedded members returned in the collection
+    /// response are still decoded as `Storage` resources and fail the call if
+    /// malformed. Returns `Ok(None)` when the storage link is absent. Use
+    /// [`StorageCollection::member_links`] to inspect member identifiers and
+    /// fetch individual controllers lazily, or [`StorageCollection::members`]
+    /// to fetch all controllers.
     ///
     /// # Errors
     ///
