@@ -99,9 +99,7 @@ pub use secure_boot_database::{
 };
 #[doc(inline)]
 #[cfg(feature = "storages")]
-pub use storage::{
-    Storage, StorageCollection, StorageController, StorageLink, Volume, VolumeCollection,
-};
+pub use storage::{Storage, StorageController, StorageLink, Volume, VolumeCollection};
 
 /// Link for accessing a computer system.
 pub type ComputerSystemLink<B> = EntityLink<B, ComputerSystemSchema>;

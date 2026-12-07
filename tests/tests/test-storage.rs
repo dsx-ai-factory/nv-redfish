@@ -287,8 +287,7 @@ async fn controllers_absent_when_not_advertised() -> Result<(), Box<dyn StdError
 }
 
 #[tokio::test]
-async fn storage_collection_member_links_allow_independent_fetches() -> Result<(), Box<dyn StdError>>
-{
+async fn storage_links_allow_independent_fetches() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     bmc.expect(Expect::get(ODataId::service_root(), service_root_payload()));
     let root = ServiceRoot::new(bmc.clone()).await?;
@@ -305,7 +304,7 @@ async fn storage_collection_member_links_allow_independent_fetches() -> Result<(
         .expect("system exists");
 
     let boss_id = "/redfish/v1/Systems/Self/Storage/BOSS.SL.16-1";
-    // ServiceRoot advertises ExpandQuery.NoLinks, but storage_collection() must
+    // ServiceRoot advertises ExpandQuery.NoLinks, but storage_links() must
     // still issue an unexpanded GET so a broken member cannot fail collection discovery.
     bmc.expect(Expect::get(
         STORAGE_COLLECTION_ID,
@@ -319,11 +318,10 @@ async fn storage_collection_member_links_allow_independent_fetches() -> Result<(
             ]
         }),
     ));
-    let collection = system
-        .storage_collection()
+    let links = system
+        .storage_links()
         .await?
         .expect("Storage is advertised");
-    let links = collection.member_links();
     assert_eq!(links.len(), 2);
     assert_eq!(links[0].odata_id().to_string(), boss_id);
     assert_eq!(links[1].odata_id().to_string(), STORAGE_ID);

@@ -53,7 +53,7 @@ use crate::computer_system::Processor;
 #[cfg(feature = "secure-boot")]
 use crate::computer_system::SecureBoot;
 #[cfg(feature = "storages")]
-use crate::computer_system::{Storage, StorageCollection};
+use crate::computer_system::{storage::StorageCollection, Storage, StorageLink};
 #[cfg(feature = "ethernet-interfaces")]
 use crate::ethernet_interface::EthernetInterfaceCollection;
 #[cfg(feature = "log-services")]
@@ -434,25 +434,23 @@ impl<B: Bmc> ComputerSystem<B> {
         }
     }
 
-    /// Get the storage collection associated with this system.
+    /// Get storage controller links associated with this system.
     ///
-    /// Reads the collection without `$expand`, so reference-only members are
-    /// not fetched until requested. Embedded members returned in the collection
-    /// response are still decoded as `Storage` resources and fail the call if
-    /// malformed. Returns `Ok(None)` when the storage link is absent. Use
-    /// [`StorageCollection::member_links`] to inspect member identifiers and
-    /// fetch individual controllers lazily, or [`StorageCollection::members`]
-    /// to fetch all controllers.
+    /// Reads the storage collection without `$expand`, so reference-only
+    /// members are not fetched until requested. Embedded members returned in
+    /// the collection response are still decoded as `Storage` resources and
+    /// fail the call if malformed. Returns `Ok(None)` when the storage link is
+    /// absent.
     ///
     /// # Errors
     ///
     /// Returns an error if fetching the storage collection fails.
     #[cfg(feature = "storages")]
-    pub async fn storage_collection(&self) -> Result<Option<StorageCollection<B>>, Error<B>> {
+    pub async fn storage_links(&self) -> Result<Option<Vec<StorageLink<B>>>, Error<B>> {
         if let Some(storage_ref) = &self.data.storage {
             StorageCollection::new(&self.bmc.clone().restrict_expand(), storage_ref)
                 .await
-                .map(Some)
+                .map(|collection| Some(collection.member_links()))
         } else {
             Ok(None)
         }

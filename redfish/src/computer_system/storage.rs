@@ -356,7 +356,7 @@ impl<B: Bmc> StorageCollection<B> {
     /// allowing callers to choose their own error-handling policy without
     /// changing the eager, all-or-nothing behavior of [`Self::members`].
     #[must_use]
-    pub fn member_links(&self) -> Vec<StorageLink<B>> {
+    pub(crate) fn member_links(&self) -> Vec<StorageLink<B>> {
         self.collection
             .members
             .iter()
