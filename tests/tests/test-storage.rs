@@ -305,7 +305,9 @@ async fn storage_collection_member_links_allow_independent_fetches() -> Result<(
         .expect("system exists");
 
     let boss_id = "/redfish/v1/Systems/Self/Storage/BOSS.SL.16-1";
-    bmc.expect(Expect::expand(
+    // ServiceRoot advertises ExpandQuery.NoLinks, but storage_collection() must
+    // still issue an unexpanded GET so a broken member cannot fail collection discovery.
+    bmc.expect(Expect::get(
         STORAGE_COLLECTION_ID,
         json!({
             ODATA_ID: STORAGE_COLLECTION_ID,

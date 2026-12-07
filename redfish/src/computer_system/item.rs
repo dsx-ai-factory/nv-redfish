@@ -436,10 +436,11 @@ impl<B: Bmc> ComputerSystem<B> {
 
     /// Get the storage collection associated with this system.
     ///
-    /// Returns `Ok(None)` when the storage link is absent. Use
-    /// [`StorageCollection::member_links`] to inspect member identifiers and
-    /// fetch individual controllers lazily, or [`StorageCollection::members`]
-    /// to fetch all controllers eagerly.
+    /// Reads the collection without `$expand`, so no member record is fetched
+    /// or decoded until requested. Returns `Ok(None)` when the storage link is
+    /// absent. Use [`StorageCollection::member_links`] to inspect member
+    /// identifiers and fetch individual controllers lazily, or
+    /// [`StorageCollection::members`] to fetch all controllers.
     ///
     /// # Errors
     ///
@@ -447,7 +448,7 @@ impl<B: Bmc> ComputerSystem<B> {
     #[cfg(feature = "storages")]
     pub async fn storage_collection(&self) -> Result<Option<StorageCollection<B>>, Error<B>> {
         if let Some(storage_ref) = &self.data.storage {
-            StorageCollection::new(&self.bmc, storage_ref)
+            StorageCollection::new(&self.bmc.clone().restrict_expand(), storage_ref)
                 .await
                 .map(Some)
         } else {
@@ -457,15 +458,17 @@ impl<B: Bmc> ComputerSystem<B> {
 
     /// Get storage controllers associated with this system.
     ///
-    /// Fetches the storage collection and returns a list of [`Storage`] handles.
-    /// Returns `Ok(None)` when the storage link is absent.
+    /// Fetches the storage collection (using `$expand` when supported) and
+    /// returns a list of [`Storage`] handles. Returns `Ok(None)` when the
+    /// storage link is absent.
     ///
     /// # Errors
     ///
     /// Returns an error if fetching storage data fails.
     #[cfg(feature = "storages")]
     pub async fn storage_controllers(&self) -> Result<Option<Vec<Storage<B>>>, Error<B>> {
-        if let Some(storage_collection) = self.storage_collection().await? {
+        if let Some(storage_ref) = &self.data.storage {
+            let storage_collection = StorageCollection::new(&self.bmc, storage_ref).await?;
             storage_collection.members().await.map(Some)
         } else {
             Ok(None)
