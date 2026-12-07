@@ -53,7 +53,7 @@ use crate::computer_system::Processor;
 #[cfg(feature = "secure-boot")]
 use crate::computer_system::SecureBoot;
 #[cfg(feature = "storages")]
-use crate::computer_system::Storage;
+use crate::computer_system::{storage::StorageCollection, Storage, StorageLink};
 #[cfg(feature = "ethernet-interfaces")]
 use crate::ethernet_interface::EthernetInterfaceCollection;
 #[cfg(feature = "log-services")]
@@ -434,10 +434,33 @@ impl<B: Bmc> ComputerSystem<B> {
         }
     }
 
+    /// Get storage controller links associated with this system.
+    ///
+    /// Reads the storage collection without `$expand`, so reference-only
+    /// members are not fetched until requested. Embedded members returned in
+    /// the collection response are still decoded as `Storage` resources and
+    /// fail the call if malformed. Returns `Ok(None)` when the storage link is
+    /// absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if fetching the storage collection fails.
+    #[cfg(feature = "storages")]
+    pub async fn storage_links(&self) -> Result<Option<Vec<StorageLink<B>>>, Error<B>> {
+        if let Some(storage_ref) = &self.data.storage {
+            StorageCollection::new(&self.bmc.clone().restrict_expand(), storage_ref)
+                .await
+                .map(|collection| Some(collection.member_links()))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Get storage controllers associated with this system.
     ///
-    /// Fetches the storage collection and returns a list of [`Storage`] handles.
-    /// Returns `Ok(None)` when the storage link is absent.
+    /// Fetches the storage collection (using `$expand` when supported) and
+    /// returns a list of [`Storage`] handles. Returns `Ok(None)` when the
+    /// storage link is absent.
     ///
     /// # Errors
     ///
@@ -445,7 +468,6 @@ impl<B: Bmc> ComputerSystem<B> {
     #[cfg(feature = "storages")]
     pub async fn storage_controllers(&self) -> Result<Option<Vec<Storage<B>>>, Error<B>> {
         if let Some(storage_ref) = &self.data.storage {
-            use crate::computer_system::storage::StorageCollection;
             let storage_collection = StorageCollection::new(&self.bmc, storage_ref).await?;
             storage_collection.members().await.map(Some)
         } else {

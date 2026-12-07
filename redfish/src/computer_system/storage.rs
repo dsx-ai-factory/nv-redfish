@@ -16,6 +16,7 @@
 //! Storage subsystem and its respective properties.
 
 use crate::computer_system::Drive;
+use crate::entity_link::{EntityLink, FromLink};
 use crate::patch_support::CollectionWithPatch;
 use crate::schema::resource::ResourceCollection;
 use crate::schema::storage::Storage as StorageSchema;
@@ -38,6 +39,9 @@ use std::sync::Arc;
 
 #[cfg(feature = "oem-dell")]
 use crate::oem::dell::DellStorageActions;
+
+/// Link for accessing a storage controller.
+pub type StorageLink<B> = EntityLink<B, StorageSchema>;
 
 /// Represents a storage controller in a computer system.
 ///
@@ -171,6 +175,14 @@ impl<B: Bmc> Storage<B> {
             .and_then(|actions| actions.oem.as_ref())
             .map(|actions| DellStorageActions::new(&self.bmc, actions))
             .transpose()
+    }
+}
+
+impl<B: Bmc> FromLink<B> for Storage<B> {
+    type Schema = StorageSchema;
+
+    async fn from_link(bmc: &NvBmc<B>, nav: &NavProperty<Self::Schema>) -> Result<Self, Error<B>> {
+        Self::new(bmc, nav).await
     }
 }
 
@@ -336,6 +348,22 @@ impl<B: Bmc> StorageCollection<B> {
             bmc: bmc.clone(),
             collection,
         })
+    }
+
+    /// Return lazy links for the storage controllers in this collection.
+    ///
+    /// Makes no request. Each link can be fetched or upgraded independently,
+    /// allowing callers to choose their own error-handling policy without
+    /// changing the eager, all-or-nothing behavior of [`Self::members`].
+    #[must_use]
+    pub(crate) fn member_links(&self) -> Vec<StorageLink<B>> {
+        self.collection
+            .members
+            .iter()
+            .map(|member| {
+                StorageLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
+            })
+            .collect()
     }
 
     /// List all storages available in this BMC.
