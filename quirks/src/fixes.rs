@@ -124,18 +124,23 @@ pub fn normalize_empty_uuid_field(mut v: Value) -> Value {
     v
 }
 
-// `UUID` is optional, so a value that does not parse as one, an empty
-// string or an unresolved template, is read as absent.
-pub fn normalize_invalid_uuid_field(mut v: Value) -> Value {
-    if let Value::Object(ref mut obj) = v {
-        if let Some(uuid) = obj.get_mut("UUID") {
-            let is_invalid = uuid
-                .as_str()
-                .is_some_and(|s| EdmGuid::parse_str(s).is_err());
-            if is_invalid {
-                *uuid = Value::Null;
-            }
-        }
+// Preserve the chassis and its navigation links when firmware returns an
+// invalid value for the optional UUID.
+pub fn normalize_invalid_chassis_uuid(mut v: Value) -> Value {
+    let Some(obj) = v.as_object_mut() else {
+        return v;
+    };
+    let Some(uuid) = obj.get_mut("UUID") else {
+        return v;
+    };
+    if !uuid.is_null() && uuid.as_str().is_none_or(|s| EdmGuid::parse_str(s).is_err()) {
+        *uuid = Value::Null;
+        let resource_uri = obj.get("@odata.id").and_then(Value::as_str);
+        tracing::warn!(
+            resource_uri,
+            field = "UUID",
+            "Ignoring invalid optional Redfish Chassis UUID",
+        );
     }
     v
 }

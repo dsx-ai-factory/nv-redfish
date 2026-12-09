@@ -20,8 +20,8 @@
 //! A rule names the type it applies to as a
 //! [`Match::Type`](crate::Match::Type) does — `Chassis` for
 //! `#Chassis.v1_22_0.Chassis` in any version, and not for another type of
-//! the schema, such as `#Chassis.v1_22_0.Links` — the quirk that enables it
-//! on the classified platform, and the rewrite. The rules for one type
+//! the schema, such as `#Chassis.v1_22_0.Links` — when it is enabled,
+//! and the rewrite. The rules for one type
 //! apply in table order.
 //!
 //! A rule is scoped by document type, not by the route the document was
@@ -39,11 +39,12 @@ use crate::fixes;
 use crate::BmcQuirks;
 
 /// One document repair.
+#[derive(Debug)]
 struct Rule {
     /// The type the rule applies to, named as [`TypeName::is_named`] reads
     /// it.
     resource_type: &'static str,
-    /// The quirk that enables it on the classified platform.
+    /// Whether the repair applies on the classified platform.
     enabled: fn(&BmcQuirks) -> bool,
     fix: fn(Value) -> Value,
 }
@@ -86,8 +87,8 @@ const RULES: &[Rule] = &[
     },
     Rule {
         resource_type: "Chassis",
-        enabled: BmcQuirks::bug_invalid_chassis_uuid_field,
-        fix: fixes::normalize_invalid_uuid_field,
+        enabled: |_| true,
+        fix: fixes::normalize_invalid_chassis_uuid,
     },
     Rule {
         resource_type: "Chassis",
@@ -169,36 +170,18 @@ const RULES: &[Rule] = &[
     },
 ];
 
-/// The rules a platform enables, one flag per rule in the table.
+/// The rules enabled for a platform, in table order.
 #[derive(Clone, Debug)]
-pub struct Enabled(Arc<[bool]>);
-
-impl Enabled {
-    /// Whether no rule is enabled.
-    pub fn is_empty(&self) -> bool {
-        !self.0.contains(&true)
-    }
-
-    /// The enabled rules, in table order.
-    fn rules(&self) -> impl Iterator<Item = &'static Rule> + '_ {
-        RULES
-            .iter()
-            .zip(self.0.iter())
-            .filter(|(_, enabled)| **enabled)
-            .map(|(rule, _)| rule)
-    }
-}
+pub struct Enabled(Arc<[&'static Rule]>);
 
 // The platform's document repairs as one: the enabled rules for a
 // document's type, in table order, at any depth.
 impl Repair for Enabled {
     fn repair(&self, document: &mut Value) {
-        if self.is_empty() {
-            return;
-        }
         walk(document, &|object| {
             TypeName::of(object).map_or_else(Vec::new, |type_name| {
-                self.rules()
+                self.0
+                    .iter()
                     .filter(|rule| type_name.is_named(rule.resource_type))
                     .map(|rule| -> Fix<'static> { &rule.fix })
                     .collect()
@@ -207,10 +190,9 @@ impl Repair for Enabled {
     }
 }
 
-/// The rules `quirks` enables. A platform that needs no document repair
-/// has none.
+/// The rules enabled for the platform, including common compatibility repairs.
 pub fn enabled(quirks: &BmcQuirks) -> Enabled {
-    Enabled(RULES.iter().map(|rule| (rule.enabled)(quirks)).collect())
+    Enabled(RULES.iter().filter(|rule| (rule.enabled)(quirks)).collect())
 }
 
 /// A type as an `@odata.type` names it, version aside: in
@@ -338,10 +320,27 @@ mod tests {
     }
 
     #[test]
-    fn a_platform_without_document_repairs_enables_none() {
-        assert!(enabled_for(&json!({ "Vendor": "Contoso" })).is_empty());
-        assert!(enabled_for(&json!({ "Vendor": "Supermicro" })).is_empty());
-        assert!(!enabled_for(&json!({ "Vendor": "Dell" })).is_empty());
+    fn malformed_uuid_repair_is_specific_to_chassis() {
+        let unknown_platform = enabled_for(&json!({ "RedfishVersion": "1.17.0" }));
+        let mut chassis = json!({
+            "@odata.type": "#Chassis.v1_22_0.Chassis",
+            "@odata.id": "/redfish/v1/Chassis/1",
+            "UUID": null,
+        });
+        let expected = chassis.clone();
+        for uuid in [json!("N/A"), json!(42)] {
+            chassis["UUID"] = uuid;
+            assert_eq!(repaired(&unknown_platform, chassis.clone()), expected);
+        }
+
+        for resource_type in [
+            "#Chassis.v1_22_0.Links",
+            "#ServiceRoot.v1_17_0.ServiceRoot",
+            "#ComputerSystem.v1_19_0.ComputerSystem",
+        ] {
+            let document = json!({ "@odata.type": resource_type, "UUID": "N/A" });
+            assert_eq!(repaired(&unknown_platform, document.clone()), document);
+        }
     }
 
     #[test]

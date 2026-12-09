@@ -665,7 +665,7 @@ async fn wiwynn_invalid_chassis_uuid_in_expanded_members_workaround(
 }
 
 #[test]
-async fn dell_wrong_uuid_field() -> Result<(), Box<dyn StdError>> {
+async fn invalid_chassis_uuid_on_member_fetch_without_vendor() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     let root_id = ODataId::service_root();
 
@@ -674,8 +674,7 @@ async fn dell_wrong_uuid_field() -> Result<(), Box<dyn StdError>> {
       ODATA_TYPE: "#ServiceRoot.v1_15_0.ServiceRoot",
       "Id": "RootService",
       "Name": "Root Service",
-      "Vendor": "Dell",
-      "Product": "Integrated Dell Remote Access Controller",
+      "RedfishVersion": "1.17.0",
       "Links": {
           "Sessions": {
               ODATA_ID: format!("{}/SessionService/Sessions", &root_id),
@@ -715,7 +714,7 @@ async fn dell_wrong_uuid_field() -> Result<(), Box<dyn StdError>> {
          "Id": "Chassis_1",
          "Name": "Chassis_1",
          "ChassisType": "Component",
-         "UUID": "just_a_string"
+         "UUID": "N/A"
     });
     let chassis_second_json = json!({
          ODATA_ID: chassis_second,

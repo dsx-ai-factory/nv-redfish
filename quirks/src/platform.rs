@@ -86,7 +86,6 @@ enum Quirk {
     MissingChassisTypeField,
     MissingChassisNameField,
     EmptyUuidField,
-    InvalidChassisUuidField,
     DpuOemComputerSystem,
     MissingUpdateServiceNameField,
     CertificateTypeWrongPemChainCase,
@@ -146,7 +145,6 @@ const RULES: &[Rule] = &[
             Quirk::ComputerSystemsWrongBootProgressLastStateTime,
             Quirk::EmptyNetworkAdapterControllers,
             Quirk::SseWrongTimestampOffset,
-            Quirk::InvalidChassisUuidField,
         ],
     },
     // AMI MegaRAC firmware, including Lenovo trays (HS350x class) that keep
@@ -238,7 +236,6 @@ const RULES: &[Rule] = &[
         quirks: &[
             Quirk::IncompleteAccountServiceCertificateCollection,
             Quirk::EmptyUuidField,
-            Quirk::InvalidChassisUuidField,
             Quirk::DpuOemComputerSystem,
             Quirk::NullableMembers,
         ],
@@ -247,11 +244,7 @@ const RULES: &[Rule] = &[
     // than `NVIDIA`.
     Rule {
         covers: |root| root.vendor_is("WIWYNN"),
-        quirks: &[
-            Quirk::SseNoMemberId,
-            Quirk::SseMissingEventType,
-            Quirk::InvalidChassisUuidField,
-        ],
+        quirks: &[Quirk::SseNoMemberId, Quirk::SseMissingEventType],
     },
     Rule {
         covers: |root| root.vendor_is("Supermicro"),
@@ -404,14 +397,6 @@ impl BmcQuirks {
     /// documents.
     pub(crate) fn bug_empty_uuid_field(&self) -> bool {
         self.has(Quirk::EmptyUuidField)
-    }
-
-    /// A chassis reports a `UUID` that is not a UUID: a DPU in NIC mode
-    /// sends an empty string, and the HGX chassis a GB200 NVL host BMC
-    /// serves report unresolved templates (`STATIC:3:0`, `$DEVICE_UUID`)
-    /// while the HGX BMC is still booting.
-    pub(crate) fn bug_invalid_chassis_uuid_field(&self) -> bool {
-        self.has(Quirk::InvalidChassisUuidField)
     }
 
     /// A DPU serves the computer system's `Oem.Nvidia` object as a separate
@@ -650,7 +635,6 @@ mod tests {
         let dpu = [
             Quirk::IncompleteAccountServiceCertificateCollection,
             Quirk::EmptyUuidField,
-            Quirk::InvalidChassisUuidField,
             Quirk::DpuOemComputerSystem,
             Quirk::NullableMembers,
         ];
@@ -664,7 +648,6 @@ mod tests {
                     Quirk::ComputerSystemsWrongBootProgressLastStateTime,
                     Quirk::EmptyNetworkAdapterControllers,
                     Quirk::SseWrongTimestampOffset,
-                    Quirk::InvalidChassisUuidField,
                 ][..],
             ),
             (
@@ -765,11 +748,7 @@ mod tests {
             (json!({ "Vendor": "Nvidia", "Product": "Other" }), &[]),
             (
                 json!({ "Vendor": "WIWYNN" }),
-                &[
-                    Quirk::SseNoMemberId,
-                    Quirk::SseMissingEventType,
-                    Quirk::InvalidChassisUuidField,
-                ],
+                &[Quirk::SseNoMemberId, Quirk::SseMissingEventType],
             ),
             (
                 json!({ "Vendor": "Supermicro" }),
