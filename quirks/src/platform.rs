@@ -76,6 +76,7 @@ impl<'a> RootEvidence<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Quirk {
     FilteredLogEntriesCount,
+    IncompleteLogEntryRead,
     NoAccountTypeInAccounts,
     IncompleteAccountServiceCertificateCollection,
     FwInventoryWrongReleaseDate,
@@ -289,6 +290,7 @@ const RULES: &[Rule] = &[
             Quirk::ResetToDefaultsTypeParameter,
             Quirk::PowerSupplyLocationIndicatorObject,
             Quirk::PowerShelfStates,
+            Quirk::IncompleteLogEntryRead,
         ],
     },
     // A service root that names no vendor and reports Redfish 1.9.0, as
@@ -332,6 +334,13 @@ impl BmcQuirks {
     #[must_use]
     pub fn bug_filtered_log_entries_count(&self) -> bool {
         self.has(Quirk::FilteredLogEntriesCount)
+    }
+
+    /// Lite-On shelves drop `Message` details and `AdditionalData` from a
+    /// log entry read on its own; the entries collection keeps them.
+    #[must_use]
+    pub fn bug_incomplete_log_entry_read(&self, owner_manufacturer: Option<&str>) -> bool {
+        self.has(Quirk::IncompleteLogEntryRead) || is_liteon(owner_manufacturer)
     }
 
     /// `AccountTypes` is required by the schema, but some vendors omit it,
@@ -792,6 +801,7 @@ mod tests {
                     Quirk::ResetToDefaultsTypeParameter,
                     Quirk::PowerSupplyLocationIndicatorObject,
                     Quirk::PowerShelfStates,
+                    Quirk::IncompleteLogEntryRead,
                 ],
             ),
             (

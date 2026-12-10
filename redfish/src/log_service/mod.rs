@@ -33,6 +33,7 @@ use std::sync::Arc;
 pub struct LogService<B: Bmc> {
     bmc: NvBmc<B>,
     data: Arc<LogServiceSchema>,
+    incomplete_entry_reads: bool,
 }
 
 impl<B: Bmc> LogService<B> {
@@ -40,13 +41,16 @@ impl<B: Bmc> LogService<B> {
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<LogServiceSchema>,
+        owner_manufacturer: Option<&str>,
     ) -> Result<Self, Error<B>> {
+        let incomplete_entry_reads = bmc.quirks.bug_incomplete_log_entry_read(owner_manufacturer);
         nav.get(bmc.as_ref())
             .await
             .map_err(crate::Error::from)
             .map(|data| Self {
                 bmc: bmc.clone(),
                 data,
+                incomplete_entry_reads,
             })
     }
 
@@ -74,6 +78,13 @@ impl<B: Bmc> LogService<B> {
     #[must_use]
     pub fn filtered_entries_count_is_unreliable(&self) -> bool {
         self.bmc.quirks.bug_filtered_log_entries_count()
+    }
+
+    /// Whether an entry read on its own lacks details the entries
+    /// collection carries. When `true`, take entries from the collection.
+    #[must_use]
+    pub const fn single_entry_reads_are_incomplete(&self) -> bool {
+        self.incomplete_entry_reads
     }
 
     /// List all log entries.

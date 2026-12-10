@@ -514,9 +514,10 @@ impl<B: Bmc> ComputerSystem<B> {
                 .await
                 .map_err(Error::from)?;
 
+            let manufacturer = self.data.manufacturer.as_ref().and_then(Option::as_deref);
             let mut log_services = Vec::new();
             for m in &log_services_collection.members {
-                log_services.push(LogService::new(&self.bmc, m).await?);
+                log_services.push(LogService::new(&self.bmc, m, manufacturer).await?);
             }
 
             Ok(Some(log_services))
