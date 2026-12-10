@@ -138,6 +138,76 @@ async fn filtered_log_count_quirk_is_limited_to_nvidia_platforms() -> Result<(),
 }
 
 #[test]
+async fn incomplete_log_entry_read_quirk_follows_the_root_or_the_manager(
+) -> Result<(), Box<dyn StdError>> {
+    for (name, root_fields, manager_fields, expected) in [
+        (
+            "Lite-On root",
+            json!({ "Vendor": "LITE-ON TECHNOLOGY CORP.", "RedfishVersion": "1.17.0" }),
+            json!({}),
+            true,
+        ),
+        (
+            "anonymous root, Lite-On manager",
+            json!({}),
+            json!({ "Manufacturer": "LITE-ON TECHNOLOGY CORP." }),
+            true,
+        ),
+        (
+            "anonymous root, Delta manager",
+            json!({}),
+            json!({ "Manufacturer": "Delta Electronics" }),
+            false,
+        ),
+        (
+            "anonymous root, no manufacturer",
+            json!({}),
+            json!({}),
+            false,
+        ),
+        ("NVIDIA", json!({ "Vendor": "NVIDIA" }), json!({}), false),
+    ] {
+        let bmc = Arc::new(Bmc::default());
+        let ids = ids();
+        let log_services_id = format!("{}/LogServices", ids.manager_id);
+        let event_log_id = format!("{log_services_id}/EventLog");
+
+        let member = manager_payload_with_fields(
+            &ids,
+            json_merge([
+                &json!({
+                    "LogServices": {
+                        ODATA_ID: log_services_id,
+                        ODATA_TYPE: "#LogServiceCollection.LogServiceCollection",
+                        "Name": "Log services",
+                        "Members": [{
+                            ODATA_ID: event_log_id,
+                            ODATA_TYPE: "#LogService.v1_0_0.LogService",
+                            "Id": "EventLog",
+                            "Name": "Event log"
+                        }]
+                    }
+                }),
+                &manager_fields,
+            ]),
+        );
+
+        let manager = get_manager_with_root_fields(bmc, &ids, root_fields, member).await?;
+
+        let mut services = manager.log_services().await?.expect("log services");
+        let service = services.pop().expect("event log service");
+
+        assert_eq!(
+            service.single_entry_reads_are_incomplete(),
+            expected,
+            "{name}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 async fn network_protocol_returns_none_when_link_is_absent() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     let ids = ids();
