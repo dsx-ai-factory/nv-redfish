@@ -55,7 +55,9 @@ impl<'a> RootEvidence<'a> {
         }
     }
 
-    fn vendor_is(&self, vendor: &str) -> bool {
+    /// Whether the root's `Vendor` is exactly `vendor`.
+    #[must_use]
+    pub fn vendor_is(&self, vendor: &str) -> bool {
         self.vendor == Some(vendor)
     }
 
@@ -148,6 +150,7 @@ const RULES: &[Rule] = &[
             Quirk::EmptyNetworkAdapterControllers,
             Quirk::SseWrongTimestampOffset,
             Quirk::InvalidChassisUuidField,
+            Quirk::ExpandIsNotWorkingProperly,
         ],
     },
     // AMI MegaRAC firmware, including Lenovo trays (HS350x class) that keep
@@ -167,6 +170,7 @@ const RULES: &[Rule] = &[
         quirks: &[
             Quirk::PasswordExpirationWithoutSeconds,
             Quirk::AnnotationOnlyUpdateReply,
+            Quirk::InvalidChassisUuidField,
             Quirk::EmptyPcieInterface,
         ],
     },
@@ -674,6 +678,7 @@ mod tests {
                     Quirk::EmptyNetworkAdapterControllers,
                     Quirk::SseWrongTimestampOffset,
                     Quirk::InvalidChassisUuidField,
+                    Quirk::ExpandIsNotWorkingProperly,
                 ][..],
             ),
             (
@@ -726,6 +731,7 @@ mod tests {
                 &[
                     Quirk::PasswordExpirationWithoutSeconds,
                     Quirk::AnnotationOnlyUpdateReply,
+                    Quirk::InvalidChassisUuidField,
                     Quirk::EmptyPcieInterface,
                 ],
             ),
