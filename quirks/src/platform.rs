@@ -217,6 +217,7 @@ const RULES: &[Rule] = &[
             Quirk::SseEmptyLogEntry,
             Quirk::SseMissingEnvelopeIds,
             Quirk::CompositeBootOrderEntries,
+            Quirk::InvalidChassisUuidField,
         ],
     },
     // The GB200 and GB300 host BMCs on NVIDIA's firmware.
@@ -225,6 +226,7 @@ const RULES: &[Rule] = &[
         quirks: &[
             Quirk::ExpandIsNotWorkingProperly,
             Quirk::IncompleteAccountServiceCertificateCollection,
+            Quirk::InvalidChassisUuidField,
         ],
     },
     // BlueField DPUs: their service roots use an `Nvidia` vendor with these
@@ -415,10 +417,9 @@ impl BmcQuirks {
         self.has(Quirk::EmptyUuidField)
     }
 
-    /// A chassis reports a `UUID` that is not a UUID: a DPU in NIC mode
-    /// sends an empty string, and the HGX chassis a GB200 NVL host BMC
-    /// serves report unresolved templates (`STATIC:3:0`, `$DEVICE_UUID`)
-    /// while the HGX BMC is still booting.
+    /// Some BMCs report non-UUID strings in `Chassis.UUID`. These include
+    /// empty strings on DPUs, unresolved templates on GB host BMCs, and
+    /// static identifiers for BlueField chassis on Vera Rubin host BMCs.
     pub(crate) fn bug_invalid_chassis_uuid_field(&self) -> bool {
         self.has(Quirk::InvalidChassisUuidField)
     }
@@ -738,6 +739,7 @@ mod tests {
                     Quirk::SseEmptyLogEntry,
                     Quirk::SseMissingEnvelopeIds,
                     Quirk::CompositeBootOrderEntries,
+                    Quirk::InvalidChassisUuidField,
                 ],
             ),
             (json!({ "Vendor": "NVIDIA", "Product": "P3809" }), &nvidia),
@@ -749,6 +751,7 @@ mod tests {
                     Quirk::FilteredLogEntriesCount,
                     Quirk::ExpandIsNotWorkingProperly,
                     Quirk::IncompleteAccountServiceCertificateCollection,
+                    Quirk::InvalidChassisUuidField,
                 ],
             ),
             (
@@ -796,6 +799,13 @@ mod tests {
                 ],
             ),
             (
+                json!({ "Vendor": "Supermicro", "Product": "GB BMC" }),
+                &[
+                    Quirk::AcceptedUpdateWithoutTask,
+                    Quirk::AcceptedActionWithoutTask,
+                ],
+            ),
+            (
                 json!({ "Vendor": "LITE-ON Technology" }),
                 &[
                     Quirk::ResetToDefaultsTypeParameter,
@@ -809,6 +819,7 @@ mod tests {
                 &[Quirk::PowerShelfStates],
             ),
             (json!({ "Vendor": "Contoso" }), &[]),
+            (json!({ "Vendor": "Contoso", "Product": "VR NVL72" }), &[]),
             (json!({}), &[]),
         ] {
             let quirks = quirks_of(&root);

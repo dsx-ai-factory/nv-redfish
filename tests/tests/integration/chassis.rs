@@ -490,9 +490,11 @@ async fn nvidia_gb300_disables_expand_for_chassis_collection() -> Result<(), Box
     // the quirks the class shares with other NVIDIA BMCs still apply.
     let bmc = Arc::new(Bmc::default());
     let ids = ids();
-    let root = expect_nvidia_gb300_service_root(
+
+    let root = expect_nvidia_host_service_root(
         bmc.clone(),
         &ids,
+        "GB BMC",
         json!({
             "Chassis": { ODATA_ID: &ids.chassis_collection_id }
         }),
@@ -660,6 +662,102 @@ async fn wiwynn_invalid_chassis_uuid_in_expanded_members_workaround(
     assert!(matches!(members[0].raw().uuid, Some(Some(_))));
     assert_eq!(members[1].raw().uuid, Some(None));
     assert_eq!(members[2].raw().uuid, Some(None));
+
+    Ok(())
+}
+
+#[test]
+async fn nvidia_host_chassis_with_invalid_uuid_still_exposes_sensors(
+) -> Result<(), Box<dyn StdError>> {
+    for (product, chassis_name, malformed_uuid, expanded) in [
+        ("GB BMC", "HGX_GPU_1", "$DEVICE_UUID", false),
+        ("VR NVL72", "BlueField_0", "STATIC:770:8:MCTP_EID:56", true),
+    ] {
+        let bmc = Arc::new(Bmc::default());
+        let ids = ids();
+        let chassis_id = format!("{}/{}", ids.chassis_collection_id, chassis_name);
+        let sensors_id = format!("{chassis_id}/Sensors");
+        let sensor_id = ODataId::from(format!("{sensors_id}/Power"));
+        let valid_uuid = "f72d6fa0-5675-11ed-9b6a-0242ac120002";
+        let expected_uuid = Uuid::parse_str(valid_uuid)?;
+
+        let root = expect_nvidia_host_service_root(
+            bmc.clone(),
+            &ids,
+            product,
+            json!({
+                "Chassis": { ODATA_ID: &ids.chassis_collection_id }
+            }),
+        )
+        .await?;
+
+        let chassis = json!({
+            ODATA_ID: &chassis_id,
+            ODATA_TYPE: "#Chassis.v1_22_0.Chassis",
+            "Id": chassis_name,
+            "Name": chassis_name,
+            "ChassisType": "Component",
+            "UUID": malformed_uuid,
+            "Sensors": { ODATA_ID: &sensors_id }
+        });
+
+        let valid_chassis = chassis_payload(&ids, json!({ "UUID": valid_uuid }));
+
+        let collection_payload = |first, second| {
+            json!({
+                ODATA_ID: &ids.chassis_collection_id,
+                ODATA_TYPE: CHASSIS_COLLECTION_DATA_TYPE,
+                "Name": "Chassis Collection",
+                "Members": [first, second]
+            })
+        };
+
+        if expanded {
+            bmc.expect(Expect::expand(
+                &ids.chassis_collection_id,
+                collection_payload(chassis, valid_chassis),
+            ));
+        } else {
+            bmc.expect(Expect::get(
+                &ids.chassis_collection_id,
+                collection_payload(
+                    json!({ ODATA_ID: &chassis_id }),
+                    json!({ ODATA_ID: &ids.chassis_id }),
+                ),
+            ));
+
+            bmc.expect(Expect::get(&chassis_id, chassis));
+            expect_chassis_get(bmc.clone(), &ids, valid_chassis);
+        }
+
+        bmc.expect(Expect::get(
+            &sensors_id,
+            json!({
+                ODATA_ID: &sensors_id,
+                ODATA_TYPE: "#SensorCollection.SensorCollection",
+                "Name": "Sensor Collection",
+                "Members": [{ ODATA_ID: &sensor_id }]
+            }),
+        ));
+
+        let collection = root.chassis().await?.unwrap();
+        let members = collection.members().await?;
+
+        assert_eq!(members.len(), 2, "{product}");
+        assert_eq!(members[0].raw().odata_id, ODataId::from(chassis_id));
+        assert_eq!(members[0].raw().uuid, Some(None), "{product}");
+
+        assert_eq!(
+            members[1].raw().uuid,
+            Some(Some(expected_uuid)),
+            "{product}"
+        );
+
+        let sensors = members[0].sensor_links().await?.unwrap();
+
+        assert_eq!(sensors.len(), 1, "{product}");
+        assert_eq!(sensors[0].odata_id(), &sensor_id);
+    }
 
     Ok(())
 }
@@ -927,9 +1025,10 @@ async fn expect_nvidia_service_root(
     ServiceRoot::new(bmc).await.map_err(Into::into)
 }
 
-async fn expect_nvidia_gb300_service_root(
+async fn expect_nvidia_host_service_root(
     bmc: Arc<Bmc>,
     ids: &Ids,
+    product: &str,
     fields: Value,
 ) -> Result<ServiceRoot<Bmc>, Box<dyn StdError>> {
     bmc.expect(Expect::get(
@@ -941,7 +1040,7 @@ async fn expect_nvidia_gb300_service_root(
                 "Id": "RootService",
                 "Name": "RootService",
                 "Vendor": "NVIDIA",
-                "Product": "GB BMC",
+                "Product": product,
                 "ProtocolFeaturesSupported": {
                     "ExpandQuery": {
                         "NoLinks": true
