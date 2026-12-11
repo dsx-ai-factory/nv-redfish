@@ -14,6 +14,7 @@
 // limitations under the License.
 
 use nv_redfish_core::Creatable;
+use nv_redfish_core::EdmGuid;
 use nv_redfish_core::EntityTypeRef;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::NavProperty;
@@ -289,45 +290,46 @@ async fn update_property_test() -> Result<(), Error> {
         ODATA_ID: &root_id,
         ODATA_TYPE: &data_type,
     });
+
     bmc.expect(expect_root());
     let service_root = get_service_root(&bmc).await.map_err(Error::Bmc)?;
+
     assert_eq!(service_root.updatable, None);
 
-    let uuid_str = "a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8";
-    let uuid_value = uuid_str.parse().expect("uuid must be parsed");
+    let malformed_uuid = " $DEVICE_UUID ";
+    let guid = EdmGuid::Malformed(malformed_uuid.into());
     let value = "Value".to_string();
+
+    let request = json!({ updatable_name: &value, updatable_guid_name: malformed_uuid });
+
     bmc.expect(Expect::update(
         root_id.clone(),
-        json!({ updatable_name: &value, updatable_guid_name: &uuid_str }),
-        &json_merge([
-            &root_json,
-            &json!({ updatable_name: &value, updatable_guid_name: &uuid_str}),
-        ]),
+        &request,
+        json_merge([&root_json, &request]),
     ));
-    let service_root = service_root
+
+    let response = service_root
         .update(
             &bmc,
             &ServiceRootUpdate {
-                // Here we actually checks that update struct doesn't include:
-                // 1. read-only fields (like redfish_version)
-                //
-                // If this code compiles then check passed.
+                // Listing every field also checks that read-only fields are excluded.
                 updatable: Some(value.clone()),
                 read_only_complex: None,
                 rigid_array_values: None,
-                updatable_guid: Some(uuid_value),
+                updatable_guid: Some(guid.clone()),
                 write_only: None,
                 settings_annotations: SettingsUpdateAnnotations::default(),
             },
         )
         .await
         .map_err(Error::Bmc)?;
-    let service_root = match service_root {
-        ModificationResponse::Entity(service_root) => service_root,
-        _ => return Err(Error::ExpectedProperty("service_root")),
+
+    let ModificationResponse::Entity(service_root) = response else {
+        return Err(Error::ExpectedProperty("service_root"));
     };
-    assert_eq!(service_root.updatable, Some(value));
-    assert_eq!(service_root.updatable_guid, Some(uuid_value));
+
+    assert_eq!(service_root.updatable.as_ref(), Some(&value));
+    assert_eq!(service_root.updatable_guid, Some(guid));
 
     // Update write only:
     let value = "Value".to_string();

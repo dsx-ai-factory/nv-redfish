@@ -27,6 +27,7 @@ use nv_redfish::computer_system::SecureBootUpdate;
 use nv_redfish::computer_system::SystemCollection;
 use nv_redfish::resource::ResetType;
 use nv_redfish::ServiceRoot;
+use nv_redfish_core::EdmGuid;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::ODataId;
 use nv_redfish_tests::ami_viking_service_root;
@@ -202,8 +203,14 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
         .ok_or("systems missing")?
         .members()
         .await?;
+
     let system = systems.pop().ok_or("computer system missing")?;
-    assert_eq!(system.raw().uuid, Some(None));
+
+    assert_eq!(
+        system.raw().uuid,
+        Some(Some(EdmGuid::Malformed(String::new())))
+    );
+
     let update = ComputerSystemUpdate::builder()
         .with_host_name("new-host".into())
         .build();
@@ -221,8 +228,14 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
     let ModificationResponse::Entity(updated) = system.update(&update).await? else {
         return Err("expected computer system entity response".into());
     };
+
     assert_eq!(updated.raw().host_name, Some(Some("new-host".into())));
-    assert_eq!(updated.raw().uuid, Some(None));
+
+    assert_eq!(
+        updated.raw().uuid,
+        Some(Some(EdmGuid::Malformed(String::new())))
+    );
+
     Ok(())
 }
 
@@ -641,35 +654,6 @@ async fn power_shelf_advertised_systems_are_read() -> Result<(), Box<dyn StdErro
     Ok(())
 }
 
-#[test]
-async fn nvidia_dpu_empty_system_uuid_in_expanded_members_workaround(
-) -> Result<(), Box<dyn StdError>> {
-    // Platform under test: NVIDIA DPU (`Vendor=Nvidia`, `Product=Nvidia-BMCMezz`).
-    // Quirk under test: ComputerSystem.UUID="" in inline collection members.
-    let bmc = Arc::new(Bmc::default());
-    let ids = computer_system_ids();
-    let service_root = expect_nvidia_dpu_service_root(bmc.clone(), &ids).await?;
-    bmc.expect(Expect::expand(
-        &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
-            "Id": resource_name(&ids.systems_id),
-            "Name": "Computer System Collection",
-            "Members": [
-                computer_system(&ids, json!({ "UUID": "" }))
-            ]
-        }),
-    ));
-
-    let systems = service_root.systems().await?.unwrap();
-    let members = systems.members().await?;
-    assert_eq!(members.len(), 1);
-    assert_eq!(members[0].raw().uuid, Some(None));
-
-    Ok(())
-}
-
 // Check that collection with {"Members":null} returns empty collection for Bluefield BMC.
 #[test]
 async fn null_collection_member_test() -> Result<(), Box<dyn StdError>> {
@@ -759,41 +743,6 @@ async fn null_collection_member_test() -> Result<(), Box<dyn StdError>> {
 
     let storage = systems[0].storage_controllers().await?.unwrap();
     assert_eq!(storage.len(), 0);
-
-    Ok(())
-}
-
-#[test]
-async fn nvidia_dpu_empty_system_uuid_on_member_fetch_workaround() -> Result<(), Box<dyn StdError>>
-{
-    // Platform under test: NVIDIA DPU (`Vendor=Nvidia`, `Product=Nvidia-BMCMezz`).
-    // Quirk under test: ComputerSystem.UUID="" in member payload fetched by link.
-    let bmc = Arc::new(Bmc::default());
-    let ids = computer_system_ids();
-    let service_root = expect_nvidia_dpu_service_root(bmc.clone(), &ids).await?;
-    bmc.expect(Expect::expand(
-        &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
-            "Id": resource_name(&ids.systems_id),
-            "Name": "Computer System Collection",
-            "Members": [
-                {
-                    ODATA_ID: &ids.system_id
-                }
-            ]
-        }),
-    ));
-
-    let systems = service_root.systems().await?.unwrap();
-    bmc.expect(Expect::get(
-        &ids.system_id,
-        computer_system(&ids, json!({ "UUID": "" })),
-    ));
-    let members = systems.members().await?;
-    assert_eq!(members.len(), 1);
-    assert_eq!(members[0].raw().uuid, Some(None));
 
     Ok(())
 }
