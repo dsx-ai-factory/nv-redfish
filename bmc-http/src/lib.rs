@@ -78,6 +78,7 @@ use percent_encoding::utf8_percent_encode;
 use percent_encoding::AsciiSet;
 use percent_encoding::NON_ALPHANUMERIC;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use url::ParseError;
 use url::Url;
 
 /// Characters percent-encoded in a query parameter value: everything except
@@ -411,7 +412,7 @@ where
 
 /// A tagged type representing a Redfish endpoint URL.
 ///
-/// Provides convenient conversion methods to build endpoint URLs from `ODataId` paths.
+/// Builds endpoint URLs from paths and same-origin service identifiers.
 #[derive(Debug, Clone)]
 pub struct RedfishEndpoint {
     base_url: Url,
@@ -419,10 +420,9 @@ pub struct RedfishEndpoint {
 
 /// Service-provided URI reference that must be resolved as a URI reference.
 ///
-/// Constructing this marker is the internal opt-in for Redfish fields whose
-/// schemas allow URI references. Keep ordinary `ODataId` paths on
-/// [`RedfishEndpoint::with_path`] so they remain scoped to the configured BMC
-/// endpoint.
+/// Constructing this marker selects URI-reference resolution for service fields
+/// and authority-bearing `ODataId` values. Path-only identifiers use direct path
+/// replacement instead.
 #[derive(Clone, Copy)]
 struct UriReference<'a>(&'a str);
 
@@ -456,29 +456,45 @@ impl RedfishEndpoint {
         url
     }
 
-    /// Convert an OData identifier, including its optional query, to an endpoint URL.
+    /// Convert an OData identifier to an endpoint URL without its fragment.
     ///
-    /// `ODataId` is opaque and can contain a query, particularly when it comes
-    /// from a task or session `Location` header. Passing the whole identifier to
-    /// `Url::set_path` would encode `?` as path data, so split the two URL
-    /// components before applying them.
-    fn with_odata_id(&self, id: &ODataId) -> Url {
+    /// Absolute and network-path identifiers must have the BMC origin. Path-only
+    /// identifiers replace the endpoint path, even without a leading slash.
+    /// Query tokens keep their encoding and remain separate from the path.
+    fn with_odata_id(&self, id: &ODataId) -> Result<Url, RejectedUriReferenceError> {
         let id = id.to_string();
-        let (path, query) = id
-            .split_once('?')
-            .map_or((id.as_str(), None), |(path, query)| (path, Some(query)));
+        let id = id.split_once('#').map_or(id.as_str(), |(id, _)| id);
 
-        let mut url = self.with_path(path);
-        url.set_query(query);
-        url
+        // Resolve non-relative parse errors as well so malformed authorities are rejected.
+        let mut url = if id.starts_with("//")
+            || !matches!(Url::parse(id), Err(ParseError::RelativeUrlWithoutBase))
+        {
+            self.with_same_origin_uri_reference(UriReference(id))?
+        } else {
+            let (path, query) = id
+                .split_once('?')
+                .map_or((id, None), |(path, query)| (path, Some(query)));
+
+            let mut url = self.with_path(path);
+            url.set_query(query);
+            url
+        };
+
+        url.set_fragment(None);
+
+        Ok(url)
     }
 
     /// Convert an OData identifier and append query parameters.
     ///
     /// Existing parameters can carry continuation or monitor tokens and must
     /// survive when callers add `$expand` or `$filter` parameters.
-    fn with_odata_id_and_query(&self, id: &ODataId, query: &str) -> Url {
-        let mut url = self.with_odata_id(id);
+    fn with_odata_id_and_query(
+        &self,
+        id: &ODataId,
+        query: &str,
+    ) -> Result<Url, RejectedUriReferenceError> {
+        let mut url = self.with_odata_id(id)?;
 
         match url.query() {
             Some(existing) if !existing.is_empty() => {
@@ -488,7 +504,7 @@ impl RedfishEndpoint {
             _ => url.set_query(Some(query)),
         }
 
-        url
+        Ok(url)
     }
 
     /// Convert an OData identifier and append a `$filter` parameter.
@@ -497,10 +513,15 @@ impl RedfishEndpoint {
     /// characters in string literals reach the server unchanged instead of
     /// splitting the query or being dropped by `Url::set_query`. Spaces become
     /// `%20`, not `+`, because `OData` does not read `+` as whitespace.
-    fn with_odata_id_and_filter(&self, id: &ODataId, query: &FilterQuery) -> Url {
+    fn with_odata_id_and_filter(
+        &self,
+        id: &ODataId,
+        query: &FilterQuery,
+    ) -> Result<Url, RejectedUriReferenceError> {
         let query = query.expression().map_or_else(String::new, |expr| {
             format!("$filter={}", utf8_percent_encode(&expr, QUERY_VALUE))
         });
+
         self.with_odata_id_and_query(id, &query)
     }
 
@@ -509,8 +530,9 @@ impl RedfishEndpoint {
     /// Callers must explicitly wrap service-provided values in
     /// [`UriReference`] before using this method. Use it only for schema fields
     /// that allow URI references, such as action targets,
-    /// `MultipartHttpPushUri`, `HttpPushUri`, and event stream URIs. Same-origin
-    /// is checked with parsed URL origins: scheme, host, and effective port. It
+    /// `MultipartHttpPushUri`, `HttpPushUri`, event stream URIs, and
+    /// authority-bearing OData identifiers. Same-origin is checked with parsed
+    /// URL origins: scheme, host, and effective port. It
     /// is not a string prefix check, so prefix lookalikes such as
     /// `https://bmc.example.evil/...` are rejected.
     ///
@@ -722,7 +744,11 @@ where
         &self,
         id: &ODataId,
     ) -> Result<Arc<T>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)?;
+
         self.get_with_cache(endpoint_url, &NoRepair).await
     }
 
@@ -733,7 +759,8 @@ where
     ) -> Result<Arc<T>, Self::Error> {
         let endpoint_url = self
             .redfish_endpoint
-            .with_odata_id_and_query(id, &query.to_query_string());
+            .with_odata_id_and_query(id, &query.to_query_string())
+            .map_err(C::Error::rejected_uri_reference)?;
 
         self.get_with_cache(endpoint_url, &NoRepair).await
     }
@@ -743,7 +770,12 @@ where
         id: &ODataId,
         repair: &impl Repair,
     ) -> Result<Arc<T>, RepairError<Self::Error>> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)
+            .map_err(RepairError::from_transport)?;
+
         self.get_with_cache(endpoint_url, repair)
             .await
             .map_err(RepairError::from_transport)
@@ -757,7 +789,10 @@ where
     ) -> Result<Arc<T>, RepairError<Self::Error>> {
         let endpoint_url = self
             .redfish_endpoint
-            .with_odata_id_and_query(id, &query.to_query_string());
+            .with_odata_id_and_query(id, &query.to_query_string())
+            .map_err(C::Error::rejected_uri_reference)
+            .map_err(RepairError::from_transport)?;
+
         self.get_with_cache(endpoint_url, repair)
             .await
             .map_err(RepairError::from_transport)
@@ -769,7 +804,12 @@ where
         query: FilterQuery,
         repair: &impl Repair,
     ) -> Result<Arc<T>, RepairError<Self::Error>> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id_and_filter(id, &query);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id_and_filter(id, &query)
+            .map_err(C::Error::rejected_uri_reference)
+            .map_err(RepairError::from_transport)?;
+
         self.get_with_cache(endpoint_url, repair)
             .await
             .map_err(RepairError::from_transport)
@@ -780,7 +820,11 @@ where
         id: &ODataId,
         v: &V,
     ) -> Result<ModificationResponse<R>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)?;
+
         let credentials = self.read_credentials();
         self.client
             .post(endpoint_url, v, credentials.as_ref(), &self.custom_headers)
@@ -795,7 +839,11 @@ where
         id: &ODataId,
         v: &V,
     ) -> Result<SessionCreateResponse<R>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)?;
+
         self.client
             .post_session(endpoint_url, v, &self.custom_headers)
             .await
@@ -807,7 +855,11 @@ where
         etag: Option<&ODataETag>,
         v: &V,
     ) -> Result<ModificationResponse<R>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)?;
+
         let etag = etag
             .cloned()
             .unwrap_or_else(|| ODataETag::from(String::from("*")));
@@ -827,7 +879,11 @@ where
         &self,
         id: &ODataId,
     ) -> Result<ModificationResponse<T>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id(id);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id(id)
+            .map_err(C::Error::rejected_uri_reference)?;
+
         let credentials = self.read_credentials();
         self.client
             .delete(endpoint_url, credentials.as_ref(), &self.custom_headers)
@@ -913,7 +969,10 @@ where
         id: &ODataId,
         query: FilterQuery,
     ) -> Result<Arc<T>, Self::Error> {
-        let endpoint_url = self.redfish_endpoint.with_odata_id_and_filter(id, &query);
+        let endpoint_url = self
+            .redfish_endpoint
+            .with_odata_id_and_filter(id, &query)
+            .map_err(C::Error::rejected_uri_reference)?;
 
         self.get_with_cache(endpoint_url, &NoRepair).await
     }
@@ -1015,12 +1074,88 @@ mod tests {
     }
 
     #[test]
+    fn odata_id_uri_components_are_resolved() -> Result<(), Box<dyn Error>> {
+        let endpoint = RedfishEndpoint::new(Url::parse(
+            "https://bmc.example/proxy/?base=ignored#base-fragment",
+        )?);
+
+        let cases = [
+            (
+                "https://BMC.EXAMPLE:443/redfish/v1/Systems/1?token=a%2Fb%2Bc#member",
+                "https://bmc.example/redfish/v1/Systems/1?token=a%2Fb%2Bc",
+            ),
+            (
+                "//bmc.example/redfish/v1/Systems/1?token=a%23b#member",
+                "https://bmc.example/redfish/v1/Systems/1?token=a%23b",
+            ),
+            (
+                "/redfish/v1/Systems/1#member",
+                "https://bmc.example/redfish/v1/Systems/1",
+            ),
+            (
+                "redfish/v1/Systems/1#member?ignored=true",
+                "https://bmc.example/redfish/v1/Systems/1",
+            ),
+            (
+                "/redfish/v1/Systems/1?token=a%2Fb#member?ignored=true",
+                "https://bmc.example/redfish/v1/Systems/1?token=a%2Fb",
+            ),
+            (
+                "/redfish/v1/Systems/1",
+                "https://bmc.example/redfish/v1/Systems/1",
+            ),
+            (
+                "redfish/v1/Systems/1",
+                "https://bmc.example/redfish/v1/Systems/1",
+            ),
+        ];
+
+        for (id, expected) in cases {
+            let resolved = endpoint.with_odata_id(&ODataId::from(id.to_string()))?;
+
+            assert_eq!(resolved.as_str(), expected, "{id}");
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn odata_id_rejects_other_origins_and_malformed_authorities() -> Result<(), Box<dyn Error>> {
+        let endpoint = RedfishEndpoint::new(Url::parse("https://bmc.example")?);
+
+        let cases = [
+            ("http://bmc.example/redfish/v1/Systems/1", "not same-origin"),
+            (
+                "https://other.example/redfish/v1/Systems/1",
+                "not same-origin",
+            ),
+            (
+                "https://bmc.example:444/redfish/v1/Systems/1",
+                "not same-origin",
+            ),
+            ("//bmc.example.evil/redfish/v1/Systems/1", "not same-origin"),
+            ("//host:99999/path", "could not be resolved"),
+            ("https://[:::1]/path", "could not be resolved"),
+        ];
+
+        for (id, reason) in cases {
+            let error = endpoint
+                .with_odata_id(&ODataId::from(id.to_string()))
+                .expect_err("expected identifier rejection");
+
+            assert!(error.reason.contains(reason), "{}: {}", id, error);
+        }
+
+        Ok(())
+    }
+
+    #[test]
     fn odata_id_query_is_preserved_as_url_query() -> Result<(), Box<dyn Error>> {
         let endpoint = RedfishEndpoint::new(Url::parse("https://bmc.example")?);
         let id =
             ODataId::from("/redfish/v1/TaskService/Tasks/42?token=a%2Fb&state=ready".to_string());
 
-        let resolved = endpoint.with_odata_id(&id);
+        let resolved = endpoint.with_odata_id(&id)?;
 
         assert_eq!(resolved.path(), "/redfish/v1/TaskService/Tasks/42");
         assert_eq!(resolved.query(), Some("token=a%2Fb&state=ready"));
@@ -1033,7 +1168,7 @@ mod tests {
         let endpoint = RedfishEndpoint::new(Url::parse("https://bmc.example")?);
         let id = ODataId::from("/redfish/v1/Systems?$skiptoken=abc".to_string());
 
-        let resolved = endpoint.with_odata_id_and_query(&id, "$filter=value%20gt%2010");
+        let resolved = endpoint.with_odata_id_and_query(&id, "$filter=value%20gt%2010")?;
 
         assert_eq!(resolved.path(), "/redfish/v1/Systems");
 
@@ -1062,7 +1197,7 @@ mod tests {
             "caf\u{e9}",
         ] {
             let query = FilterQuery::eq(&"Name", value);
-            let resolved = endpoint.with_odata_id_and_filter(&id, &query);
+            let resolved = endpoint.with_odata_id_and_filter(&id, &query)?;
             let pairs: Vec<_> = resolved.query_pairs().collect();
 
             assert_eq!(pairs.len(), 1, "{value:?}: {pairs:?}");
@@ -1071,7 +1206,8 @@ mod tests {
         }
 
         let query = FilterQuery::eq(&"Count", 2);
-        let resolved = endpoint.with_odata_id_and_filter(&id, &query);
+        let resolved = endpoint.with_odata_id_and_filter(&id, &query)?;
+
         assert_eq!(resolved.query(), Some("$filter=Count%20eq%202"));
 
         Ok(())
