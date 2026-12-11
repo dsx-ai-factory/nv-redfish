@@ -263,10 +263,7 @@ impl<B: Bmc> Manager<B> {
     #[cfg(feature = "log-services")]
     pub async fn log_services(&self) -> Result<Option<Vec<LogService<B>>>, crate::Error<B>> {
         if let Some(log_services_ref) = &self.data.log_services {
-            let log_services_collection = log_services_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(crate::Error::from)?;
+            let log_services_collection = self.bmc.get_collection(log_services_ref).await?;
 
             let manufacturer = self.data.manufacturer.as_ref().and_then(Option::as_deref);
             let mut log_services = Vec::new();

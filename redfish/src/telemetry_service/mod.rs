@@ -142,10 +142,7 @@ impl<B: Bmc> TelemetryService<B> {
     /// - retrieving the collection fails
     pub async fn metric_report_links(&self) -> Result<Option<Vec<MetricReportLink<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.metric_reports {
-            let collection = collection_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let collection = self.bmc.get_collection(collection_ref).await?;
 
             let mut items = Vec::with_capacity(collection.members.len());
             for m in &collection.members {
@@ -172,7 +169,7 @@ impl<B: Bmc> TelemetryService<B> {
     /// - retrieving the collection fails
     pub async fn metric_definitions(&self) -> Result<Option<Vec<MetricDefinition<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.metric_definitions {
-            let collection = self.bmc.expand_property(collection_ref).await?;
+            let collection = self.bmc.expand_collection(collection_ref).await?;
 
             let mut items = Vec::with_capacity(collection.members.len());
             for m in &collection.members {
@@ -199,7 +196,7 @@ impl<B: Bmc> TelemetryService<B> {
         &self,
     ) -> Result<Option<Vec<MetricReportDefinition<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.metric_report_definitions {
-            let collection = self.bmc.expand_property(collection_ref).await?;
+            let collection = self.bmc.expand_collection(collection_ref).await?;
 
             let mut items = Vec::with_capacity(collection.members.len());
             for m in &collection.members {
