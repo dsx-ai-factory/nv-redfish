@@ -296,17 +296,16 @@ async fn update_property_test() -> Result<(), Error> {
 
     assert_eq!(service_root.updatable, None);
 
-    let malformed_uuid = " $DEVICE_UUID ";
-    let guid = EdmGuid::Malformed(malformed_uuid.into());
+    let guid = EdmGuid::Malformed;
     let value = "Value".to_string();
+    let request = json!({ updatable_name: &value, updatable_guid_name: "" });
 
-    let request = json!({ updatable_name: &value, updatable_guid_name: malformed_uuid });
+    let response_body = json_merge([
+        &root_json,
+        &json!({ updatable_name: &value, updatable_guid_name: " $DEVICE_UUID " }),
+    ]);
 
-    bmc.expect(Expect::update(
-        root_id.clone(),
-        &request,
-        json_merge([&root_json, &request]),
-    ));
+    bmc.expect(Expect::update(root_id.clone(), &request, response_body));
 
     let response = service_root
         .update(
@@ -316,7 +315,7 @@ async fn update_property_test() -> Result<(), Error> {
                 updatable: Some(value.clone()),
                 read_only_complex: None,
                 rigid_array_values: None,
-                updatable_guid: Some(guid.clone()),
+                updatable_guid: Some(guid),
                 write_only: None,
                 settings_annotations: SettingsUpdateAnnotations::default(),
             },
