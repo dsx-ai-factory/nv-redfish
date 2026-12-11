@@ -156,6 +156,17 @@ Generated models use these shared types:
 | `DynamicProperties<T>`, `AdditionalProperties` | Dynamic property maps and arbitrary JSON. |
 | `Reference`, `ReferenceLeaf` | Resource references used by generated models. |
 
+`EdmGuid::Value(uuid)` holds a parsed UUID. `EdmGuid::Malformed(text)` holds an
+unparseable string exactly as received, including empty strings. Both variants
+serialize as JSON strings, so a malformed value explicitly included in a request
+is sent as its original text. Numbers, booleans, arrays, and objects
+are rejected.
+
+Use `as_uuid()` to borrow a parsed UUID and `EdmGuid::from(uuid)` to wrap one.
+Parsing a string with `FromStr` still requires a valid UUID. `EdmGuid` implements
+`Clone` and owns the text of malformed values. Code that previously relied on
+`Copy` can borrow or clone the value.
+
 The `deserialize` helpers preserve the distinction between an absent property
 and an explicit JSON `null`: optional nullable fields use `Option<Option<T>>`,
 where `None` means absent and `Some(None)` means null.
