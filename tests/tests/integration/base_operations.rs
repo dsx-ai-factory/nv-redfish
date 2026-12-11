@@ -296,7 +296,9 @@ async fn update_property_test() -> Result<(), Error> {
 
     assert_eq!(service_root.updatable, None);
 
-    let guid = EdmGuid::Malformed;
+    let guid: EdmGuid =
+        serde_json::from_value(json!("$DEVICE_UUID")).expect("malformed GUID must deserialize");
+
     let value = "Value".to_string();
     let request = json!({ updatable_name: &value, updatable_guid_name: "" });
 

@@ -27,7 +27,6 @@ use nv_redfish::computer_system::SecureBootUpdate;
 use nv_redfish::computer_system::SystemCollection;
 use nv_redfish::resource::ResetType;
 use nv_redfish::ServiceRoot;
-use nv_redfish_core::EdmGuid;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::ODataId;
 use nv_redfish_tests::ami_viking_service_root;
@@ -206,7 +205,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     let system = systems.pop().ok_or("computer system missing")?;
 
-    assert_eq!(system.raw().uuid, Some(Some(EdmGuid::Malformed)));
+    assert!(matches!(system.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
 
     let update = ComputerSystemUpdate::builder()
         .with_host_name("new-host".into())
@@ -228,7 +227,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     assert_eq!(updated.raw().host_name, Some(Some("new-host".into())));
 
-    assert_eq!(updated.raw().uuid, Some(Some(EdmGuid::Malformed)));
+    assert!(matches!(updated.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
 
     Ok(())
 }
