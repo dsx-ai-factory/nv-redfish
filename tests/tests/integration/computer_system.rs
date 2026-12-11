@@ -206,10 +206,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     let system = systems.pop().ok_or("computer system missing")?;
 
-    assert_eq!(
-        system.raw().uuid,
-        Some(Some(EdmGuid::Malformed(String::new())))
-    );
+    assert_eq!(system.raw().uuid, Some(Some(EdmGuid::Malformed)));
 
     let update = ComputerSystemUpdate::builder()
         .with_host_name("new-host".into())
@@ -231,10 +228,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     assert_eq!(updated.raw().host_name, Some(Some("new-host".into())));
 
-    assert_eq!(
-        updated.raw().uuid,
-        Some(Some(EdmGuid::Malformed(String::new())))
-    );
+    assert_eq!(updated.raw().uuid, Some(Some(EdmGuid::Malformed)));
 
     Ok(())
 }

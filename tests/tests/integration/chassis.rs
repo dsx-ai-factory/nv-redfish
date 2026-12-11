@@ -694,7 +694,7 @@ async fn nvidia_host_chassis_with_invalid_uuid_still_exposes_sensors(
 
         assert_eq!(
             members[0].raw().uuid,
-            Some(Some(EdmGuid::Malformed(malformed_uuid.into()))),
+            Some(Some(EdmGuid::Malformed)),
             "{product}"
         );
 

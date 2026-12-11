@@ -25,16 +25,18 @@ use uuid::{Error as UuidError, Uuid};
 /// A client-side `Edm.Guid` value.
 ///
 /// JSON GUIDs are strings. Valid UUIDs serialize as lowercase, hyphenated
-/// strings, and malformed UUID strings retain their original text. In Serde's
-/// non-human-readable mode, [`Self::Value`] uses the representation of [`Uuid`],
-/// and serializing [`Self::Malformed`] returns an error.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// strings. Malformed strings decode to [`Self::Malformed`], which discards the
+/// original text. Display and human-readable Serde serialization use an empty
+/// string for [`Self::Malformed`]. In Serde's non-human-readable mode,
+/// [`Self::Value`] uses the representation of [`Uuid`], and serializing
+/// [`Self::Malformed`] returns an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EdmGuid {
     /// A parsed UUID.
     Value(Uuid),
 
     /// A string that could not be parsed as a UUID.
-    Malformed(String),
+    Malformed,
 }
 
 impl EdmGuid {
@@ -43,7 +45,7 @@ impl EdmGuid {
     pub const fn as_uuid(&self) -> Option<&Uuid> {
         match self {
             Self::Value(uuid) => Some(uuid),
-            Self::Malformed(_) => None,
+            Self::Malformed => None,
         }
     }
 }
@@ -71,7 +73,7 @@ impl fmt::Display for EdmGuid {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Value(uuid) => fmt::Display::fmt(uuid, formatter),
-            Self::Malformed(value) => formatter.write_str(value),
+            Self::Malformed => formatter.write_str(""),
         }
     }
 }
@@ -80,10 +82,8 @@ impl Serialize for EdmGuid {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Value(uuid) => uuid.serialize(serializer),
-            Self::Malformed(value) if serializer.is_human_readable() => {
-                serializer.serialize_str(value)
-            }
-            Self::Malformed(_) => Err(S::Error::custom(
+            Self::Malformed if serializer.is_human_readable() => serializer.serialize_str(""),
+            Self::Malformed => Err(S::Error::custom(
                 "malformed GUIDs require a human-readable serializer",
             )),
         }
@@ -110,13 +110,7 @@ impl<'de> Visitor<'de> for GuidVisitor {
     }
 
     fn visit_str<E: DeError>(self, value: &str) -> Result<EdmGuid, E> {
-        Ok(value
-            .parse()
-            .unwrap_or_else(|_| EdmGuid::Malformed(value.to_owned())))
-    }
-
-    fn visit_string<E: DeError>(self, value: String) -> Result<EdmGuid, E> {
-        Ok(value.parse().unwrap_or(EdmGuid::Malformed(value)))
+        Ok(value.parse().unwrap_or(EdmGuid::Malformed))
     }
 
     // Preserve the byte inputs accepted by Uuid through Serde value adapters.
@@ -147,32 +141,35 @@ mod tests {
         let json = serde_json::to_string(valid)?;
 
         let guid: EdmGuid = serde_json::from_str(&json)?;
+        let copied = guid;
 
         assert_eq!(guid, EdmGuid::from(uuid));
         assert_eq!(guid.as_uuid(), Some(&uuid));
         assert_eq!(guid, valid.parse::<EdmGuid>()?);
         assert_eq!(guid.to_string(), expected);
-        assert_eq!(serde_json::to_string(&guid)?, format!("\"{expected}\""));
+        assert_eq!(serde_json::to_string(&copied)?, format!("\"{expected}\""));
 
         Ok(())
     }
 
     #[test]
-    fn malformed_guid_preserves_text_but_fails_strict_parsing() -> Result<(), serde_json::Error> {
+    fn malformed_guid_serializes_as_empty_string() -> Result<(), serde_json::Error> {
         for value in ["", "$DEVICE_UUID", " \u{00e9}\n "] {
             let json = serde_json::to_string(value)?;
-            let expected = EdmGuid::Malformed(value.to_owned());
 
             let guid: EdmGuid = serde_json::from_str(&json)?;
             let owned: EdmGuid = serde_json::from_value(value.into())?;
 
-            assert_eq!(guid, expected, "{value:?}");
-            assert_eq!(owned, expected, "{value:?}");
-            assert_eq!(guid.as_uuid(), None, "{value:?}");
-            assert_eq!(guid.to_string(), value);
-            assert_eq!(serde_json::to_string(&guid)?, json);
+            assert_eq!(guid, EdmGuid::Malformed, "{value:?}");
+            assert_eq!(owned, EdmGuid::Malformed, "{value:?}");
             assert!(value.parse::<EdmGuid>().is_err());
         }
+
+        let malformed = EdmGuid::Malformed;
+
+        assert_eq!(malformed.as_uuid(), None);
+        assert_eq!(malformed.to_string(), "");
+        assert_eq!(serde_json::to_value(malformed)?, "");
 
         Ok(())
     }
@@ -197,10 +194,10 @@ mod tests {
         let config = config::standard();
         let uuid = Uuid::from_u128(0xa1a2_a3a4_b1b2_c1c2_d1d2_d3d4_d5d6_d7d8);
         let guid = EdmGuid::Value(uuid);
-        let malformed = EdmGuid::Malformed("$DEVICE_UUID".into());
+        let malformed = EdmGuid::Malformed;
 
         let uuid_bytes = encode_to_vec(uuid, config)?;
-        let guid_bytes = encode_to_vec(&guid, config)?;
+        let guid_bytes = encode_to_vec(guid, config)?;
 
         let (decoded, consumed) = decode_from_slice::<EdmGuid, _>(&uuid_bytes, config)?;
 
