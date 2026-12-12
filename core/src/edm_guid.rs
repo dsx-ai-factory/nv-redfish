@@ -28,8 +28,8 @@ use uuid::{Error as UuidError, Uuid};
 ///
 /// JSON GUIDs are strings. Valid UUIDs serialize as lowercase, hyphenated
 /// strings. Deserializing a malformed string discards the original text.
-/// For a malformed GUID, [`Self::as_uuid`] returns `None`, and display and
-/// human-readable Serde serialization use an empty string. In Serde's
+/// For a malformed GUID, [`Self::as_uuid`] returns `None`, and
+/// human-readable Serde serialization uses an empty string. In Serde's
 /// non-human-readable mode, valid GUIDs use the representation of [`Uuid`],
 /// and serializing a malformed GUID returns an error.
 ///
@@ -41,7 +41,8 @@ use uuid::{Error as UuidError, Uuid};
 ///
 /// let uuid = Uuid::nil();
 /// let guid = EdmGuid::from(uuid);
-/// assert_eq!(guid.as_uuid(), Some(&uuid));
+/// let text = guid.as_uuid().map(ToString::to_string);
+/// assert_eq!(text, Some(uuid.to_string()));
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EdmGuid(GuidInternal);
@@ -85,15 +86,6 @@ impl FromStr for EdmGuid {
 impl fmt::Debug for EdmGuid {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, formatter)
-    }
-}
-
-impl fmt::Display for EdmGuid {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
-            GuidInternal::Value(uuid) => fmt::Display::fmt(uuid, formatter),
-            GuidInternal::Malformed => formatter.write_str(""),
-        }
     }
 }
 
@@ -167,7 +159,6 @@ mod tests {
         assert_eq!(guid, EdmGuid::from(uuid));
         assert_eq!(guid.as_uuid(), Some(&uuid));
         assert_eq!(guid, valid.parse::<EdmGuid>()?);
-        assert_eq!(guid.to_string(), expected);
         assert_eq!(serde_json::to_string(&copied)?, format!("\"{expected}\""));
 
         Ok(())
@@ -188,7 +179,6 @@ mod tests {
 
         let malformed: EdmGuid = serde_json::from_value("$DEVICE_UUID".into())?;
 
-        assert_eq!(malformed.to_string(), "");
         assert_eq!(serde_json::to_value(malformed)?, "");
 
         Ok(())
