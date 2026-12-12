@@ -693,7 +693,7 @@ async fn nvidia_host_chassis_with_invalid_uuid_still_exposes_sensors(
         assert_eq!(members[0].raw().odata_id, ODataId::from(chassis_id));
 
         assert!(
-            matches!(members[0].raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()),
+            matches!(&members[0].raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()),
             "{}",
             product
         );

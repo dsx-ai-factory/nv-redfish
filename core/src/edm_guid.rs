@@ -22,16 +22,17 @@ use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::{Error as UuidError, Uuid};
 
-/// A client-side `Edm.Guid` value.
+/// An `Edm.Guid` value read from a Redfish resource.
 ///
 /// Use [`FromStr`] to parse a string that must contain a valid UUID.
 ///
-/// JSON GUIDs are strings. Valid UUIDs serialize as lowercase, hyphenated
-/// strings. Deserializing a malformed string discards the original text.
-/// For a malformed GUID, [`Self::as_uuid`] returns `None`, and
-/// human-readable Serde serialization uses an empty string. In Serde's
-/// non-human-readable mode, valid GUIDs use the representation of [`Uuid`],
-/// and serializing a malformed GUID returns an error.
+/// JSON serialization uses a lowercase, hyphenated string for a valid UUID
+/// and preserves the original text of a malformed UUID string. In Serde's
+/// non-human-readable mode, valid GUIDs use the representation of [`Uuid`]
+/// and malformed GUIDs return a serialization error.
+///
+/// Generated request fields use [`Uuid`]. Use [`Self::as_uuid`] to extract
+/// a valid UUID from a response before passing it to a request.
 ///
 /// # Examples
 ///
@@ -44,13 +45,13 @@ use uuid::{Error as UuidError, Uuid};
 /// let text = guid.as_uuid().map(ToString::to_string);
 /// assert_eq!(text, Some(uuid.to_string()));
 /// ```
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EdmGuid(GuidInternal);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum GuidInternal {
     Value(Uuid),
-    Malformed,
+    Malformed(String),
 }
 
 impl EdmGuid {
@@ -59,7 +60,7 @@ impl EdmGuid {
     pub const fn as_uuid(&self) -> Option<&Uuid> {
         match &self.0 {
             GuidInternal::Value(uuid) => Some(uuid),
-            GuidInternal::Malformed => None,
+            GuidInternal::Malformed(_) => None,
         }
     }
 }
@@ -93,10 +94,10 @@ impl Serialize for EdmGuid {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
             GuidInternal::Value(uuid) => uuid.serialize(serializer),
-            GuidInternal::Malformed if serializer.is_human_readable() => {
-                serializer.serialize_str("")
+            GuidInternal::Malformed(text) if serializer.is_human_readable() => {
+                serializer.serialize_str(text)
             }
-            GuidInternal::Malformed => Err(S::Error::custom(
+            GuidInternal::Malformed(_) => Err(S::Error::custom(
                 "malformed GUIDs require a human-readable serializer",
             )),
         }
@@ -123,7 +124,15 @@ impl<'de> Visitor<'de> for GuidVisitor {
     }
 
     fn visit_str<E: DeError>(self, value: &str) -> Result<EdmGuid, E> {
-        Ok(value.parse().unwrap_or(EdmGuid(GuidInternal::Malformed)))
+        Ok(value
+            .parse()
+            .unwrap_or_else(|_| EdmGuid(GuidInternal::Malformed(value.to_owned()))))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<EdmGuid, E> {
+        Ok(value
+            .parse()
+            .unwrap_or(EdmGuid(GuidInternal::Malformed(value))))
     }
 
     // Preserve the byte inputs accepted by Uuid through Serde value adapters.
@@ -154,18 +163,17 @@ mod tests {
         let json = serde_json::to_string(valid)?;
 
         let guid: EdmGuid = serde_json::from_str(&json)?;
-        let copied = guid;
 
         assert_eq!(guid, EdmGuid::from(uuid));
         assert_eq!(guid.as_uuid(), Some(&uuid));
         assert_eq!(guid, valid.parse::<EdmGuid>()?);
-        assert_eq!(serde_json::to_string(&copied)?, format!("\"{expected}\""));
+        assert_eq!(serde_json::to_string(&guid)?, format!("\"{expected}\""));
 
         Ok(())
     }
 
     #[test]
-    fn malformed_guid_serializes_as_empty_string() -> Result<(), serde_json::Error> {
+    fn malformed_guid_round_trips_its_original_json_text() -> Result<(), serde_json::Error> {
         for value in ["", "$DEVICE_UUID", " \u{00e9}\n "] {
             let json = serde_json::to_string(value)?;
 
@@ -175,11 +183,9 @@ mod tests {
             assert_eq!(guid.as_uuid(), None, "{value:?}");
             assert_eq!(owned, guid, "{value:?}");
             assert!(value.parse::<EdmGuid>().is_err());
+            assert_eq!(serde_json::to_string(&guid)?, json);
+            assert_eq!(serde_json::to_value(owned)?, value);
         }
-
-        let malformed: EdmGuid = serde_json::from_value("$DEVICE_UUID".into())?;
-
-        assert_eq!(serde_json::to_value(malformed)?, "");
 
         Ok(())
     }
@@ -207,7 +213,7 @@ mod tests {
         let malformed: EdmGuid = serde_json::from_value("$DEVICE_UUID".into())?;
 
         let uuid_bytes = encode_to_vec(uuid, config)?;
-        let guid_bytes = encode_to_vec(guid, config)?;
+        let guid_bytes = encode_to_vec(&guid, config)?;
 
         let (decoded, consumed) = decode_from_slice::<EdmGuid, _>(&uuid_bytes, config)?;
 

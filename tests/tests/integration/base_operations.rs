@@ -14,7 +14,6 @@
 // limitations under the License.
 
 use nv_redfish_core::Creatable;
-use nv_redfish_core::EdmGuid;
 use nv_redfish_core::EntityTypeRef;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::NavProperty;
@@ -50,6 +49,7 @@ use nv_redfish_tests::ODATA_TYPE;
 use serde_json::json;
 use serde_json::Value;
 use tokio::test;
+use uuid::Uuid;
 
 // Check trivial service root retrieval and version read.
 #[test]
@@ -296,11 +296,11 @@ async fn update_property_test() -> Result<(), Error> {
 
     assert_eq!(service_root.updatable, None);
 
-    let guid: EdmGuid =
-        serde_json::from_value(json!("$DEVICE_UUID")).expect("malformed GUID must deserialize");
+    let uuid = "a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8";
+    let guid: Uuid = uuid.parse().expect("valid UUID fixture");
 
     let value = "Value".to_string();
-    let request = json!({ updatable_name: &value, updatable_guid_name: "" });
+    let request = json!({ updatable_name: &value, updatable_guid_name: uuid });
 
     let response_body = json_merge([
         &root_json,
@@ -330,7 +330,10 @@ async fn update_property_test() -> Result<(), Error> {
     };
 
     assert_eq!(service_root.updatable.as_ref(), Some(&value));
-    assert_eq!(service_root.updatable_guid, Some(guid));
+    assert!(service_root
+        .updatable_guid
+        .as_ref()
+        .is_some_and(|guid| guid.as_uuid().is_none()));
 
     // Update write only:
     let value = "Value".to_string();
@@ -494,6 +497,7 @@ async fn compile_fails() {
     // Action parameters can contain sensitive information and must not implement Debug until the
     // schema compiler can explicitly identify and redact sensitive fields.
     t.compile_fail("tests/compile-fails/no-debug-for-action-parameters.rs");
+    t.compile_fail("tests/compile-fails/no-response-guid-in-fabric-update.rs");
 }
 
 // Check that collection provides create method.

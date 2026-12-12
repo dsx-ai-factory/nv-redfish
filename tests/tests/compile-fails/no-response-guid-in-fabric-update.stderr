@@ -1,0 +1,20 @@
+error[E0308]: mismatched types
+  --> tests/compile-fails/no-response-guid-in-fabric-update.rs:23:24
+   |
+23 |     update.uuid = Some(guid);
+   |                   ---- ^^^^ expected `Uuid`, found `EdmGuid`
+   |                   |
+   |                   arguments to this enum variant are incorrect
+   |
+help: the type constructed contains `EdmGuid` due to the type of the argument passed
+  --> tests/compile-fails/no-response-guid-in-fabric-update.rs:23:19
+   |
+23 |     update.uuid = Some(guid);
+   |                   ^^^^^----^
+   |                        |
+   |                        this argument influences the type of `Some`
+note: tuple variant defined here
+  --> $RUST/core/src/option.rs
+   |
+   |     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
+   |     ^^^^

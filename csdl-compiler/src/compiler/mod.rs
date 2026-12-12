@@ -578,6 +578,10 @@ fn is_simple_type(qtype: QualifiedName<'_>) -> bool {
     qtype.namespace.is_edm()
 }
 
+pub(crate) fn is_edm_guid(qtype: QualifiedName<'_>) -> bool {
+    is_simple_type(qtype) && qtype.name.as_ref() == "Guid"
+}
+
 fn ensure_type<'a>(
     qtype: QualifiedName<'a>,
     ctx: &Context<'a>,
@@ -606,6 +610,7 @@ fn ensure_type<'a>(
                 TypeInfo {
                     class: TypeClass::ComplexType,
                     permissions: None,
+                    is_guid_alias: false,
                 },
             ))
         } else {
@@ -618,8 +623,8 @@ fn ensure_type<'a>(
             // Rust that cannot compile.
             Err(Error::UnsupportedCycle(qtype))
         }
-    } else if stack.contains_type_definition(qtype) {
-        Ok((Compiled::default(), TypeInfo::type_definition()))
+    } else if let Some(definition) = stack.type_definition(qtype) {
+        Ok((Compiled::default(), definition.type_info()))
     } else if stack.contains_enum_type(qtype) {
         Ok((Compiled::default(), TypeInfo::enum_type()))
     } else {
