@@ -70,6 +70,40 @@ mod tests {
         assert!(serde_json::from_value::<ServiceRoot>(missing_name).is_err());
     }
 
+    #[cfg(feature = "fabrics")]
+    #[test]
+    fn fabric_exports_malformed_guids_and_accepts_valid_update_guids(
+    ) -> Result<(), serde_json::Error> {
+        use super::redfish::fabric::{Fabric, FabricUpdate};
+        use nv_redfish_core::Uuid;
+
+        let malformed = " $DEVICE_UUID ";
+
+        let resource: Fabric = serde_json::from_value(json!({
+            "@odata.id": "/redfish/v1/Fabrics/1",
+            "Id": "1",
+            "Name": "Fabric",
+            "UUID": malformed,
+        }))?;
+
+        assert!(resource
+            .uuid
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|guid| guid.as_uuid().is_none()));
+
+        assert_eq!(serde_json::to_value(resource)?["UUID"], malformed);
+
+        let update = FabricUpdate::builder().with_uuid(Uuid::nil()).build();
+
+        assert_eq!(
+            serde_json::to_value(update)?,
+            json!({ "UUID": "00000000-0000-0000-0000-000000000000" })
+        );
+
+        Ok(())
+    }
+
     #[test]
     fn settings_annotations_preserve_resource_json() {
         assert_eq!(

@@ -13,6 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::compiler::is_edm_guid;
 use crate::compiler::QualifiedName;
 use crate::compiler::TypeClass;
 use crate::generator::client_rust::Config;
@@ -63,6 +64,18 @@ impl<'a, 'config> FullTypeName<'a, 'config> {
         excerpt: &'a ExcerptCopy,
     ) -> FullTypeNameForExcerptCopy<'a, 'config> {
         FullTypeNameForExcerptCopy(*self, excerpt)
+    }
+
+    pub(super) fn for_request(
+        &self,
+        is_guid_alias: bool,
+        default_type: impl ToTokens,
+    ) -> TokenStream {
+        if is_edm_guid(self.type_name) || is_guid_alias {
+            quote! { nv_redfish_core::Uuid }
+        } else {
+            default_type.into_token_stream()
+        }
     }
 
     fn namespace_to_tokens(&self, tokens: &mut TokenStream) {

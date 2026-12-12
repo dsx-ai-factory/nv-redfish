@@ -200,6 +200,9 @@ pub struct TypeInfo {
     /// namespace, but supporting this is important as they sit in the
     /// base class of all Redfish resources.
     pub permissions: Option<Permissions>,
+
+    /// Whether this typedef uses `Edm.Guid` as its underlying primitive.
+    pub is_guid_alias: bool,
 }
 
 impl TypeInfo {
@@ -209,6 +212,7 @@ impl TypeInfo {
         Self {
             class: TypeClass::SimpleType,
             permissions: None,
+            is_guid_alias: false,
         }
     }
     /// Create enum type info.
@@ -217,6 +221,7 @@ impl TypeInfo {
         Self {
             class: TypeClass::EnumType,
             permissions: None,
+            is_guid_alias: false,
         }
     }
     /// Create type definition info.
@@ -225,6 +230,7 @@ impl TypeInfo {
         Self {
             class: TypeClass::TypeDefinition,
             permissions: None,
+            is_guid_alias: false,
         }
     }
     /// Complex type info.
@@ -255,6 +261,7 @@ impl TypeInfo {
 
         Self {
             class: TypeClass::ComplexType,
+            is_guid_alias: false,
             permissions: if required_on_create {
                 // `None` means "do not treat the type itself as read-only".
                 // A RequiredOnCreate member must have a serializable payload,

@@ -16,10 +16,9 @@
 //! Platform quirks for Redfish BMCs.
 //!
 //! Real BMCs deviate from the Redfish schema in known ways: a Dell firmware
-//! inventory dates every component `00:00:00Z`, an AMI Viking chassis omits
-//! the `ChassisType` the schema requires, a BlueField DPU reports an empty
-//! `UUID`. This crate is where those facts live, below the generated model
-//! and independent of it:
+//! inventory dates every component `00:00:00Z` and an AMI Viking chassis
+//! omits the required `ChassisType`. Platform-specific repairs apply below
+//! the generated model.
 //!
 //! - [`BmcQuirks`] holds an endpoint's quirks: those of every rule the
 //!   evidence its service root carries ([`RootEvidence`]) matches, by
