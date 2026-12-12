@@ -141,6 +141,9 @@ pub use upload::OemMultipartPartReader;
 pub use upload::UploadReader;
 #[doc(inline)]
 pub use upload::UploadStream;
+/// Valid UUID used in generated Redfish request fields.
+#[doc(inline)]
+pub use uuid::Uuid;
 
 /// Entity type reference trait implemented by the CSDL compiler
 /// for all generated entity types and for all [`NavProperty<T>`] where

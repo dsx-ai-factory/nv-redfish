@@ -710,7 +710,14 @@ impl<'a> StructDef<'a> {
                 if typeinfo.permissions.is_some_and(|p| p == Permissions::Read) {
                     return quote! {};
                 }
-                let full_type = FullTypeName::new(v, config).for_update(Some(typeinfo.class));
+
+                let type_name = FullTypeName::new(v, config);
+
+                let full_type = type_name.for_request(
+                    typeinfo.is_guid_alias,
+                    type_name.for_update(Some(typeinfo.class)),
+                );
+
                 Self::gen_action_parameter_field(&ptype, full_type, &rename, p.nullable, p.required)
             }
             ParameterType::Entity(e) => {
@@ -903,8 +910,14 @@ impl<'a> StructDef<'a> {
                         if typeinfo.permissions.is_some_and(|p| p == Permissions::Read) {
                             continue;
                         }
-                        let full_type =
-                            FullTypeName::new(v, config).for_update(Some(typeinfo.class));
+
+                        let parameter_type = FullTypeName::new(v, config);
+
+                        let full_type = parameter_type.for_request(
+                            typeinfo.is_guid_alias,
+                            parameter_type.for_update(Some(typeinfo.class)),
+                        );
+
                         Self::gen_de_struct_field_type(
                             &ptype,
                             full_type,

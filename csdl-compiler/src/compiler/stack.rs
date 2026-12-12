@@ -15,6 +15,7 @@
 
 use crate::compiler::Compiled;
 use crate::compiler::QualifiedName;
+use crate::compiler::TypeDefinition;
 use crate::compiler::TypeInfo;
 
 /// The type a frame is currently compiling; a recursive reference to it
@@ -117,10 +118,14 @@ impl<'a, 'stack> Stack<'a, 'stack> {
     /// Check that type definition has been compiled.
     #[must_use]
     pub fn contains_type_definition(&self, qtype: QualifiedName<'a>) -> bool {
-        self.current.type_definitions.contains_key(&qtype)
-            || self
-                .parent
-                .is_some_and(|p| p.contains_type_definition(qtype))
+        self.type_definition(qtype).is_some()
+    }
+
+    pub(crate) fn type_definition(&self, qtype: QualifiedName<'a>) -> Option<&TypeDefinition<'a>> {
+        self.current
+            .type_definitions
+            .get(&qtype)
+            .or_else(|| self.parent.and_then(|parent| parent.type_definition(qtype)))
     }
 
     /// Check that enum type has been compiled.

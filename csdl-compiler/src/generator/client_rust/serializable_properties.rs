@@ -75,7 +75,13 @@ impl<'a> SerializableProperties<'a> {
                         return None;
                     }
 
-                    let full_type = FullTypeName::new(*v, config).for_update(Some(typeinfo.class));
+                    let name = FullTypeName::new(*v, config);
+
+                    let full_type = name.for_request(
+                        typeinfo.is_guid_alias,
+                        name.for_update(Some(typeinfo.class)),
+                    );
+
                     Some(Self::structural_property(p, full_type))
                 })
                 .collect(),
@@ -97,8 +103,9 @@ impl<'a> SerializableProperties<'a> {
                         let full_type = if typeinfo.class == TypeClass::ComplexType {
                             full_type.for_create().to_token_stream()
                         } else {
-                            full_type.to_token_stream()
+                            full_type.for_request(typeinfo.is_guid_alias, full_type)
                         };
+
                         Self::structural_property(p, full_type)
                     });
                     let navigation = properties

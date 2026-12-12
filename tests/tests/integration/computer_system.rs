@@ -205,7 +205,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     let system = systems.pop().ok_or("computer system missing")?;
 
-    assert!(matches!(system.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
+    assert!(matches!(&system.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
 
     let update = ComputerSystemUpdate::builder()
         .with_host_name("new-host".into())
@@ -227,7 +227,7 @@ async fn computer_system_update_preserves_reference_response() -> Result<(), Box
 
     assert_eq!(updated.raw().host_name, Some(Some("new-host".into())));
 
-    assert!(matches!(updated.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
+    assert!(matches!(&updated.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()));
 
     Ok(())
 }
