@@ -18,7 +18,8 @@ use nv_redfish_core::EdmGuid;
 
 fn main() {
     let guid: EdmGuid = serde_json::from_str(r#""$DEVICE_UUID""#).unwrap();
+    let response_guid = Some(guid);
     let mut update = FabricUpdate::default();
 
-    update.uuid = Some(guid);
+    update.uuid = response_guid;
 }
