@@ -34,6 +34,7 @@ mod computer_system_oem_supermicro;
 mod create;
 mod event_service_repairs;
 mod event_service_resume;
+mod event_service_sse_supermicro;
 mod event_service_sse_wiwynn;
 mod event_service_subscriptions;
 mod fabric;

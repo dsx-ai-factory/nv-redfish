@@ -98,6 +98,7 @@ enum Quirk {
     SseNoMemberId,
     SseEmptyLogEntry,
     SseWrongTimestampOffset,
+    SseTimestampWithoutOffset,
     SseMissingEventType,
     SseMissingEnvelopeIds,
     CompositeBootOrderEntries,
@@ -272,7 +273,7 @@ const RULES: &[Rule] = &[
                     .iter()
                     .any(|product| root.product_is(product))
         },
-        quirks: &[Quirk::RejectsWildcardEtag],
+        quirks: &[Quirk::RejectsWildcardEtag, Quirk::SseTimestampWithoutOffset],
     },
     // BlueField-4 DPUs, which some firmware names by board, `B4240V`.
     Rule {
@@ -484,6 +485,12 @@ impl BmcQuirks {
     /// compact timezone offset such as `-0600`.
     pub(crate) fn event_service_sse_wrong_timestamp_offset(&self) -> bool {
         self.has(Quirk::SseWrongTimestampOffset)
+    }
+
+    /// Event records in the SSE payload stamp `EventTimestamp` in UTC
+    /// without any offset, such as `2026-12-14T07:01:24`.
+    pub(crate) fn event_service_sse_timestamp_without_offset(&self) -> bool {
+        self.has(Quirk::SseTimestampWithoutOffset)
     }
 
     /// Event records in the SSE payload omit `EventType`.
@@ -789,6 +796,7 @@ mod tests {
                     Quirk::AcceptedUpdateWithoutTask,
                     Quirk::AcceptedActionWithoutTask,
                     Quirk::RejectsWildcardEtag,
+                    Quirk::SseTimestampWithoutOffset,
                 ],
             ),
             (
