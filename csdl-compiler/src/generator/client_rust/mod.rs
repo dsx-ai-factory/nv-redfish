@@ -318,22 +318,53 @@ mod tests {
     use quote::quote;
 
     #[test]
-    fn read_model_serialization_is_selected_per_generator_invocation() -> Result<(), String> {
+    fn guid_requests_use_uuids_in_both_serialization_modes() -> Result<(), String> {
         let schema = r#"<edmx:Edmx Version="4.0">
           <edmx:DataServices>
             <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Example">
-              <EntityType Name="Example"/>
+              <ComplexType Name="Details">
+                <Property Name="Guids" Type="Collection(Resource.UUID)" Nullable="false">
+                  <Annotation Term="OData.Permissions" EnumMember="OData.Permission/ReadWrite"/>
+                </Property>
+                <Property Name="PrimaryGuid" Type="Resource.UUID" Nullable="false">
+                  <Annotation Term="OData.Permissions" EnumMember="OData.Permission/ReadWrite"/>
+                </Property>
+              </ComplexType>
+              <ComplexType Name="Actions"/>
+              <EntityType Name="Item">
+                <Annotation Term="Capabilities.UpdateRestrictions">
+                  <Record><PropertyValue Property="Updatable" Bool="true"/></Record>
+                </Annotation>
+                <Property Name="Details" Type="Example.Details">
+                  <Annotation Term="OData.Permissions" EnumMember="OData.Permission/ReadWrite"/>
+                </Property>
+                <Property Name="Actions" Type="Example.Actions"/>
+              </EntityType>
+              <EntityType Name="ItemCollection">
+                <Annotation Term="Capabilities.InsertRestrictions">
+                  <Record><PropertyValue Property="Insertable" Bool="true"/></Record>
+                </Annotation>
+                <NavigationProperty Name="Members" Type="Collection(Example.Item)"/>
+              </EntityType>
+              <Action Name="SetGuid" IsBound="true">
+                <Parameter Name="Item" Type="Example.Actions"/>
+                <Parameter Name="RequestGuid" Type="Resource.UUID" Nullable="true"/>
+                <ReturnType Type="Edm.Guid"/>
+              </Action>
             </Schema>
             <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Resource">
               <EntityType Name="Resource" Abstract="true"/>
               <EntityType Name="ResourceCollection" Abstract="true"/>
+              <TypeDefinition Name="UUID" UnderlyingType="Edm.Guid"/>
             </Schema>
             <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="RedfishExtensions.v1_0_0">
+              <Term Name="OperationApplyTime" Type="Settings.OperationApplyTime"/>
               <Term Name="Settings" Type="Settings.Settings"/>
               <Term Name="SettingsApplyTime" Type="Settings.PreferredApplyTime"/>
             </Schema>
             <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="Settings">
               <ComplexType Name="Settings"/><ComplexType Name="PreferredApplyTime"/>
+              <EnumType Name="OperationApplyTime"><Member Name="OnReset"/></EnumType>
             </Schema>
           </edmx:DataServices>
         </edmx:Edmx>"#;
@@ -343,28 +374,85 @@ mod tests {
             Vec::new(),
         );
 
-        let serialize_and_deserialize = quote! {
-            #[derive(Serialize)]
-            #[derive(Deserialize, Debug)]
-            pub struct Example
-        }
-        .to_string();
+        let compiled = bundle
+            .compile_all(CompilerConfig::default())
+            .map_err(|error| error.to_string())?;
+
+        let serialized_item = format!(
+            "{} {{",
+            quote! {
+                #[derive(Serialize)]
+                #[derive(Deserialize, Debug)]
+                pub struct Item
+            }
+        );
+
+        let request_collection = "pub guids: Option<Vec<nv_redfish_core::Uuid>>";
+        let action_parameter = "request_guid: Option<Option<nv_redfish_core::Uuid>>";
 
         for enabled in [false, true] {
-            let compiled = bundle
-                .compile_all(CompilerConfig::default())
-                .map_err(|error| error.to_string())?;
-
             let config = Config {
                 serialize_read_models: enabled,
                 ..Config::default()
             };
-            let generated = RustGenerator::new(&compiled, config)
-                .map_err(|error| error.to_string())?
-                .generate()
-                .to_string();
 
-            assert_eq!(generated.contains(&serialize_and_deserialize), enabled);
+            let tokens = RustGenerator::new(&compiled, config)
+                .map_err(|error| error.to_string())?
+                .generate();
+
+            assert_eq!(tokens.to_string().contains(&serialized_item), enabled);
+
+            let syntax = syn::parse2(tokens).map_err(|error| error.to_string())?;
+
+            let generated = prettyplease::unparse(&syntax);
+
+            // The GUID collection appears in both create and update payloads.
+            // The action parameter appears in the payload and inline method.
+            for (expected, count) in [
+                ("pub type Uuid = redfish::edm::Guid;", 1),
+                ("pub guids: Option<Vec<redfish::resource::Uuid>>", 1),
+                ("pub details: Option<redfish::example::DetailsCreate>", 1),
+                ("pub details: Option<redfish::example::DetailsUpdate>", 1),
+                (request_collection, 2),
+                (action_parameter, 2),
+            ] {
+                assert_eq!(generated.matches(expected).count(), count, "{}", expected);
+            }
+
+            assert!(generated.split_whitespace().collect::<String>().contains(
+                "redfish::Action<redfish::example::ItemSetGuidAction,redfish::edm::Guid>"
+            ));
+        }
+
+        let details = compiled
+            .complex_types
+            .values()
+            .find(|details| details.name.name.as_ref() == "Details")
+            .ok_or("Details is compiled")?;
+
+        let config = Config::default();
+        let inherited = super::InheritedProperties::new(&compiled, details.name);
+        let name = super::TypeName::new_qualified(details.name.name);
+        let kinds = vec![super::GenerateType::Create, super::GenerateType::Update];
+
+        let standalone = super::StructDef::builder(name, details.odata)
+            .with_inherited_properties(inherited)
+            .with_generate_type(kinds)
+            .build(&config)
+            .map_err(|error| error.to_string())?;
+
+        let mut tokens = proc_macro2::TokenStream::new();
+        standalone.generate(&mut tokens, &config);
+
+        let syntax = syn::parse2(tokens).map_err(|error| error.to_string())?;
+
+        let generated = prettyplease::unparse(&syntax);
+
+        for field in [
+            request_collection,
+            "pub primary_guid: Option<nv_redfish_core::Uuid>",
+        ] {
+            assert_eq!(generated.matches(field).count(), 2, "{}", field);
         }
 
         Ok(())

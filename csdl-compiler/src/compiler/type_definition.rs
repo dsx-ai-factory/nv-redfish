@@ -30,19 +30,27 @@ pub struct TypeDefinition<'a> {
     pub underlying_type: QualifiedName<'a>,
 }
 
+impl TypeDefinition<'_> {
+    pub(crate) fn type_info(&self) -> TypeInfo {
+        TypeInfo::type_definition(self.underlying_type)
+    }
+}
+
 pub(crate) fn compile<'a>(
     qtype: QualifiedName<'a>,
     td: &'a EdmxTypeDefinition,
 ) -> Result<(Compiled<'a>, TypeInfo), Error<'a>> {
     let underlying_type = (&td.underlying_type).into();
-    if is_simple_type((&td.underlying_type).into()) {
-        Ok((
-            Compiled::new_type_definition(TypeDefinition {
-                name: qtype,
-                underlying_type,
-            }),
-            TypeInfo::type_definition(),
-        ))
+
+    if is_simple_type(underlying_type) {
+        let definition = TypeDefinition {
+            name: qtype,
+            underlying_type,
+        };
+
+        let type_info = definition.type_info();
+
+        Ok((Compiled::new_type_definition(definition), type_info))
     } else {
         Err(Error::TypeDefinitionOfNotPrimitiveType(underlying_type))
     }

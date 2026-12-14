@@ -36,6 +36,8 @@
 )]
 #![deny(missing_docs)]
 
+mod edm_guid;
+
 /// Action-related types.
 pub mod action;
 /// BMC trait and credentials.
@@ -94,6 +96,8 @@ pub use edm_date_time_offset::EdmDateTimeOffset;
 #[doc(inline)]
 pub use edm_duration::EdmDuration;
 #[doc(inline)]
+pub use edm_guid::EdmGuid;
+#[doc(inline)]
 pub use edm_primitive_type::EdmPrimitiveType;
 #[doc(inline)]
 pub use nav_property::NavProperty;
@@ -137,8 +141,9 @@ pub use upload::OemMultipartPartReader;
 pub use upload::UploadReader;
 #[doc(inline)]
 pub use upload::UploadStream;
+/// Valid UUID used in generated Redfish request fields.
 #[doc(inline)]
-pub use uuid::Uuid as EdmGuid;
+pub use uuid::Uuid;
 
 /// Entity type reference trait implemented by the CSDL compiler
 /// for all generated entity types and for all [`NavProperty<T>`] where

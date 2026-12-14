@@ -14,6 +14,7 @@
 // limitations under the License.
 
 use crate::compiler::ensure_type;
+use crate::compiler::is_edm_guid;
 use crate::compiler::redfish::RedfishProperty;
 use crate::compiler::Compiled;
 use crate::compiler::ComplexType;
@@ -200,6 +201,9 @@ pub struct TypeInfo {
     /// namespace, but supporting this is important as they sit in the
     /// base class of all Redfish resources.
     pub permissions: Option<Permissions>,
+
+    /// Whether this typedef uses `Edm.Guid` as its underlying primitive.
+    pub is_guid_alias: bool,
 }
 
 impl TypeInfo {
@@ -209,6 +213,7 @@ impl TypeInfo {
         Self {
             class: TypeClass::SimpleType,
             permissions: None,
+            is_guid_alias: false,
         }
     }
     /// Create enum type info.
@@ -217,16 +222,20 @@ impl TypeInfo {
         Self {
             class: TypeClass::EnumType,
             permissions: None,
+            is_guid_alias: false,
         }
     }
-    /// Create type definition info.
+
+    /// Create type definition info from its underlying `Edm` primitive.
     #[must_use]
-    pub const fn type_definition() -> Self {
+    pub fn type_definition(underlying_type: QualifiedName<'_>) -> Self {
         Self {
             class: TypeClass::TypeDefinition,
             permissions: None,
+            is_guid_alias: is_edm_guid(underlying_type),
         }
     }
+
     /// Complex type info.
     #[must_use]
     pub fn complex_type(ct: &ComplexType) -> Self {
@@ -255,6 +264,7 @@ impl TypeInfo {
 
         Self {
             class: TypeClass::ComplexType,
+            is_guid_alias: false,
             permissions: if required_on_create {
                 // `None` means "do not treat the type itself as read-only".
                 // A RequiredOnCreate member must have a serializable payload,
