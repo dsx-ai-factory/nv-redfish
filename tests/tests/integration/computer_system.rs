@@ -29,6 +29,7 @@ use nv_redfish::resource::ResetType;
 use nv_redfish::ServiceRoot;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::ODataId;
+use nv_redfish_quirks::RootEvidence;
 use nv_redfish_tests::ami_viking_service_root;
 use nv_redfish_tests::anonymous_1_9_service_root;
 use nv_redfish_tests::assert_empty;
@@ -863,16 +864,41 @@ async fn get_systems(
 ) -> Result<SystemCollection<Bmc>, Box<dyn StdError>> {
     let service_root = expect_service_root(bmc.clone(), ids, vendor).await?;
     let systems_name = resource_name(&ids.systems_id);
-    bmc.expect(Expect::expand(
-        &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
-            "Id": systems_name,
-            "Name": "Computer System Collection",
-            "Members": members
-        }),
-    ));
+    if RootEvidence::from_root(&json!({ "Vendor": vendor })).vendor_is("Dell") {
+        let refs: Vec<Value> = members
+            .iter()
+            .map(|member| json!({ ODATA_ID: member[ODATA_ID] }))
+            .collect();
+
+        bmc.expect(Expect::get(
+            &ids.systems_id,
+            json!({
+                ODATA_ID: &ids.systems_id,
+                ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
+                "Id": systems_name,
+                "Name": "Computer System Collection",
+                "Members": refs,
+                "Members@odata.count": members.len(),
+            }),
+        ));
+        for member in &members {
+            bmc.expect(Expect::get(
+                member[ODATA_ID].as_str().unwrap_or_default(),
+                member.clone(),
+            ));
+        }
+    } else {
+        bmc.expect(Expect::expand(
+            &ids.systems_id,
+            json!({
+                ODATA_ID: &ids.systems_id,
+                ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
+                "Id": systems_name,
+                "Name": "Computer System Collection",
+                "Members": members
+            }),
+        ));
+    }
 
     service_root
         .systems()
