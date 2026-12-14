@@ -30,6 +30,7 @@
 //! <https://docs.oasis-open.org/odata/odata/v4.01/os/abnf/odata-abnf-construction-rules.txt>
 
 use nv_redfish_core::odata::ODataType;
+use nv_redfish_core::EdmDateTimeOffset;
 use serde_json::Map;
 use serde_json::Value;
 
@@ -68,6 +69,9 @@ impl EventRepairs {
         records.push(missing_record_odata_id);
         if quirks.event_service_sse_wrong_timestamp_offset() {
             records.push(compact_timestamp_offset);
+        }
+        if quirks.event_service_sse_timestamp_without_offset() {
+            records.push(missing_timestamp_offset);
         }
         Self {
             envelope_ids: quirks.event_service_sse_missing_envelope_ids(),
@@ -203,6 +207,24 @@ fn compact_timestamp_offset(record: &mut Map<String, Value>, _index: usize) {
     }
 }
 
+fn missing_timestamp_offset(record: &mut Map<String, Value>, _index: usize) {
+    if let Some(Value::String(timestamp)) = record.get_mut("EventTimestamp") {
+        if let Some(fixed) = with_utc_offset(timestamp) {
+            *timestamp = fixed;
+        }
+    }
+}
+
+/// `timestamp` with a `Z` offset when it has none, which is when it is not
+/// a valid `Edm.DateTimeOffset` and the result is.
+fn with_utc_offset(timestamp: &str) -> Option<String> {
+    if timestamp.parse::<EdmDateTimeOffset>().is_ok() {
+        return None;
+    }
+    let fixed = format!("{timestamp}Z");
+    fixed.parse::<EdmDateTimeOffset>().is_ok().then_some(fixed)
+}
+
 fn fix_timestamp_offset(input: &str) -> Option<String> {
     let sign_index = input.len().checked_sub(5)?;
     let suffix = input.get(sign_index..)?;
@@ -323,6 +345,38 @@ mod tests {
     #[test]
     fn keeps_rfc3339_offset_unchanged() {
         assert_eq!(fix_timestamp_offset("2017-11-23T17:17:42-06:00"), None);
+    }
+
+    #[test]
+    fn adds_utc_offset_only_where_none_is_given() {
+        for (timestamp, fixed) in [
+            ("2026-12-14T07:01:24", Some("2026-12-14T07:01:24Z")),
+            ("2026-12-14T07:01:24.5", Some("2026-12-14T07:01:24.5Z")),
+            ("2026-12-14T07:01:24Z", None),
+            ("2026-12-14T07:01:24+00:00", None),
+            ("2026-12-14T07:01:24-06:00", None),
+            ("2026-12-14T07:01:24-0600", None),
+            ("2026-12-14T07:01", None),
+            ("not-a-date", None),
+            ("", None),
+        ] {
+            assert_eq!(with_utc_offset(timestamp).as_deref(), fixed, "{timestamp}");
+        }
+    }
+
+    #[test]
+    fn supermicro_records_take_a_utc_offset() {
+        let repairs = EventRepairs::new(&BmcQuirks::classify(&RootEvidence::from_root(
+            &json!({ "Vendor": "Supermicro" }),
+        )));
+        let mut payload = synthetic_event();
+        payload["Events"][0]["EventTimestamp"] = json!("2026-12-14T07:01:24");
+
+        let payload = repaired(&repairs, payload, None);
+        assert_eq!(
+            payload["Events"][0]["EventTimestamp"],
+            "2026-12-14T07:01:24Z"
+        );
     }
 
     #[test]
