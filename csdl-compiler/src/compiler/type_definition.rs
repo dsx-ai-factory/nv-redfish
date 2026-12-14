@@ -13,7 +13,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::compiler::is_edm_guid;
 use crate::compiler::is_simple_type;
 use crate::compiler::Compiled;
 use crate::compiler::Error;
@@ -33,10 +32,7 @@ pub struct TypeDefinition<'a> {
 
 impl TypeDefinition<'_> {
     pub(crate) fn type_info(&self) -> TypeInfo {
-        TypeInfo {
-            is_guid_alias: is_edm_guid(self.underlying_type),
-            ..TypeInfo::type_definition()
-        }
+        TypeInfo::type_definition(self.underlying_type)
     }
 }
 

@@ -493,9 +493,10 @@ async fn nvidia_gb300_disables_expand_for_chassis_collection() -> Result<(), Box
     let bmc = Arc::new(Bmc::default());
     let ids = ids();
 
-    let root = expect_nvidia_host_service_root(
+    let root = expect_platform_service_root(
         bmc.clone(),
         &ids,
+        "NVIDIA",
         "GB BMC",
         json!({
             "Chassis": { ODATA_ID: &ids.chassis_collection_id }
@@ -613,23 +614,142 @@ fn chassis_uuid_distinguishes_missing_and_null() -> Result<(), serde_json::Error
 }
 
 #[test]
+async fn chassis_reads_preserve_members_with_malformed_firmware_uuids(
+) -> Result<(), Box<dyn StdError>> {
+    let valid_uuid = "12345678-1234-4234-8234-123456789abc";
+    let expected_uuid = Uuid::parse_str(valid_uuid)?;
+
+    for (vendor, product, expand, malformed_members) in [
+        (
+            "Nvidia",
+            "Nvidia-BMCMezz",
+            true,
+            &[("DPU_Inline", "", true), ("DPU_Linked", "", false)][..],
+        ),
+        (
+            "WIWYNN",
+            "GB200 NVL",
+            true,
+            &[
+                ("HGX_Chassis_0", "STATIC:1:2", true),
+                ("HGX_GPU_0", "$DEVICE_UUID", true),
+            ][..],
+        ),
+        (
+            "Dell",
+            "Integrated Dell Remote Access Controller",
+            false,
+            &[("Chassis_1", "just_a_string", false)][..],
+        ),
+        (
+            "Lenovo",
+            "XClarity Controller",
+            true,
+            &[("Chassis_1", "not-a-uuid", true)][..],
+        ),
+    ] {
+        let bmc = Arc::new(Bmc::default());
+        let ids = ids();
+
+        let root = expect_platform_service_root(
+            bmc.clone(),
+            &ids,
+            vendor,
+            product,
+            json!({
+                "Chassis": { ODATA_ID: &ids.chassis_collection_id },
+                "ProtocolFeaturesSupported": { "ExpandQuery": { "NoLinks": expand } },
+            }),
+        )
+        .await?;
+
+        let mut members = Vec::new();
+        let mut linked_reads = Vec::new();
+
+        for (name, uuid, inline) in malformed_members
+            .iter()
+            .copied()
+            .chain(std::iter::once(("Valid", valid_uuid, expand)))
+        {
+            let id = format!("{}/{name}", ids.chassis_collection_id);
+
+            let payload = chassis_payload(
+                &ids,
+                json!({ ODATA_ID: &id, "Id": name, "Name": name, "UUID": uuid }),
+            );
+
+            if inline {
+                members.push(payload);
+            } else {
+                linked_reads.push(Expect::get(&id, payload));
+                members.push(json!({ ODATA_ID: id }));
+            }
+        }
+
+        let collection = json!({
+            ODATA_ID: &ids.chassis_collection_id,
+            ODATA_TYPE: CHASSIS_COLLECTION_DATA_TYPE,
+            "Name": "Chassis Collection",
+            "Members": members,
+        });
+
+        bmc.expect(if expand {
+            Expect::expand(&ids.chassis_collection_id, collection)
+        } else {
+            Expect::get(&ids.chassis_collection_id, collection)
+        });
+
+        for read in linked_reads {
+            bmc.expect(read);
+        }
+
+        let collection = root.chassis().await?.ok_or("chassis collection missing")?;
+        let members = collection.members().await?;
+        let valid = members.last().ok_or("valid chassis missing")?.raw();
+
+        assert_eq!(members.len(), malformed_members.len() + 1, "{}", product);
+
+        for (member, (name, _, _)) in members.iter().zip(malformed_members) {
+            assert_eq!(member.raw().id.to_string(), *name);
+
+            assert!(
+                matches!(&member.raw().uuid, Some(Some(guid)) if guid.as_uuid().is_none()),
+                "{} {}",
+                product,
+                name
+            );
+        }
+
+        assert_eq!(
+            valid.uuid,
+            Some(Some(EdmGuid::from(expected_uuid))),
+            "{}",
+            product
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 async fn nvidia_host_chassis_with_invalid_uuid_still_exposes_sensors(
 ) -> Result<(), Box<dyn StdError>> {
     for (product, chassis_name, malformed_uuid, expanded) in [
         ("GB BMC", "HGX_GPU_1", "$DEVICE_UUID", false),
-        ("VR NVL72", "BlueField_0", "STATIC:770:8:MCTP_EID:56", true),
+        ("VR NVL72", "BlueField_0", "STATIC:1:2:MCTP_EID:3", true),
     ] {
         let bmc = Arc::new(Bmc::default());
         let ids = ids();
         let chassis_id = format!("{}/{}", ids.chassis_collection_id, chassis_name);
         let sensors_id = format!("{chassis_id}/Sensors");
         let sensor_id = ODataId::from(format!("{sensors_id}/Power"));
-        let valid_uuid = "f72d6fa0-5675-11ed-9b6a-0242ac120002";
+        let valid_uuid = "12345678-1234-4234-8234-123456789abc";
         let expected_uuid = Uuid::parse_str(valid_uuid)?;
 
-        let root = expect_nvidia_host_service_root(
+        let root = expect_platform_service_root(
             bmc.clone(),
             &ids,
+            "NVIDIA",
             product,
             json!({
                 "Chassis": { ODATA_ID: &ids.chassis_collection_id }
@@ -813,9 +933,10 @@ async fn expect_anonymous_1_9_service_root(
     ServiceRoot::new(bmc).await.map_err(Into::into)
 }
 
-async fn expect_nvidia_host_service_root(
+async fn expect_platform_service_root(
     bmc: Arc<Bmc>,
     ids: &Ids,
+    vendor: &str,
     product: &str,
     fields: Value,
 ) -> Result<ServiceRoot<Bmc>, Box<dyn StdError>> {
@@ -827,7 +948,7 @@ async fn expect_nvidia_host_service_root(
                 ODATA_TYPE: "#ServiceRoot.v1_13_0.ServiceRoot",
                 "Id": "RootService",
                 "Name": "RootService",
-                "Vendor": "NVIDIA",
+                "Vendor": vendor,
                 "Product": product,
                 "ProtocolFeaturesSupported": {
                     "ExpandQuery": {

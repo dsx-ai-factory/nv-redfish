@@ -29,6 +29,7 @@ use nv_redfish::resource::ResetType;
 use nv_redfish::ServiceRoot;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::ODataId;
+use nv_redfish_core::Uuid;
 use nv_redfish_quirks::RootEvidence;
 use nv_redfish_tests::ami_viking_service_root;
 use nv_redfish_tests::anonymous_1_9_service_root;
@@ -643,6 +644,72 @@ async fn power_shelf_advertised_systems_are_read() -> Result<(), Box<dyn StdErro
 
         let systems = service_root.systems().await?.unwrap();
         assert_eq!(systems.members().await?.len(), 1);
+    }
+
+    Ok(())
+}
+
+#[test]
+async fn nvidia_dpu_system_reads_accept_valid_and_empty_uuids() -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = computer_system_ids();
+    let linked_id = format!("{}/Linked", ids.systems_id);
+    let valid_inline_id = format!("{}/ValidInline", ids.systems_id);
+    let valid_linked_id = format!("{}/ValidLinked", ids.systems_id);
+    let valid_uuid = Uuid::parse_str("12345678-1234-4234-8234-123456789abc")?;
+
+    let root = expect_nvidia_dpu_service_root(bmc.clone(), &ids).await?;
+
+    bmc.expect(Expect::expand(
+        &ids.systems_id,
+        json!({
+            ODATA_ID: &ids.systems_id,
+            ODATA_TYPE: SYSTEM_COLLECTION_DATA_TYPE,
+            "Name": "Computer System Collection",
+            "Members": [
+                computer_system(&ids, json!({ "UUID": "" })),
+                computer_system(&ids, json!({ ODATA_ID: &valid_inline_id, "UUID": valid_uuid })),
+                { ODATA_ID: &linked_id },
+                { ODATA_ID: &valid_linked_id },
+            ],
+        }),
+    ));
+
+    for (id, uuid) in [
+        (&linked_id, json!("")),
+        (&valid_linked_id, json!(valid_uuid)),
+    ] {
+        bmc.expect(Expect::get(
+            id,
+            computer_system(&ids, json!({ ODATA_ID: id, "UUID": uuid })),
+        ));
+    }
+
+    let collection = root.systems().await?.ok_or("system collection missing")?;
+    let members = collection.members().await?;
+
+    let expected = [
+        (ids.system_id, None),
+        (valid_inline_id, Some(&valid_uuid)),
+        (linked_id, None),
+        (valid_linked_id, Some(&valid_uuid)),
+    ];
+
+    assert_eq!(members.len(), expected.len());
+
+    for (member, (id, expected_uuid)) in members.iter().zip(expected) {
+        let id = ODataId::from(id);
+        let raw = member.raw();
+
+        assert_eq!(raw.odata_id, id);
+
+        let guid = raw
+            .uuid
+            .as_ref()
+            .and_then(Option::as_ref)
+            .ok_or("system GUID missing")?;
+
+        assert_eq!(guid.as_uuid(), expected_uuid, "{}", id);
     }
 
     Ok(())

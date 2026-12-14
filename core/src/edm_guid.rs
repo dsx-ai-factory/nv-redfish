@@ -18,7 +18,6 @@ use std::str::FromStr;
 
 use serde::de::value::{BytesDeserializer, SeqAccessDeserializer};
 use serde::de::{Error as DeError, SeqAccess, Visitor};
-use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::{Error as UuidError, Uuid};
 
@@ -26,10 +25,8 @@ use uuid::{Error as UuidError, Uuid};
 ///
 /// Use [`FromStr`] to parse a string that must contain a valid UUID.
 ///
-/// JSON serialization uses a lowercase, hyphenated string for a valid UUID
-/// and preserves the original text of a malformed UUID string. In Serde's
-/// non-human-readable mode, valid GUIDs use the representation of [`Uuid`]
-/// and malformed GUIDs return a serialization error.
+/// Serde uses a string in text and binary formats. Valid UUIDs serialize as
+/// lowercase, hyphenated strings. Malformed GUIDs preserve the original text.
 ///
 /// Generated request fields use [`Uuid`]. Use [`Self::as_uuid`] to extract
 /// a valid UUID from a response before passing it to a request.
@@ -93,24 +90,18 @@ impl fmt::Debug for EdmGuid {
 impl Serialize for EdmGuid {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match &self.0 {
-            GuidInternal::Value(uuid) => uuid.serialize(serializer),
-            GuidInternal::Malformed(text) if serializer.is_human_readable() => {
-                serializer.serialize_str(text)
+            GuidInternal::Value(uuid) => {
+                serializer.serialize_str(uuid.hyphenated().encode_lower(&mut Uuid::encode_buffer()))
             }
-            GuidInternal::Malformed(_) => Err(S::Error::custom(
-                "malformed GUIDs require a human-readable serializer",
-            )),
+            GuidInternal::Malformed(text) => serializer.serialize_str(text),
         }
     }
 }
 
 impl<'de> Deserialize<'de> for EdmGuid {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        if deserializer.is_human_readable() {
-            deserializer.deserialize_str(GuidVisitor)
-        } else {
-            Uuid::deserialize(deserializer).map(Self::from)
-        }
+        // Binary formats can assemble chunked text when given an owned string hint.
+        deserializer.deserialize_string(GuidVisitor)
     }
 }
 
@@ -151,8 +142,6 @@ mod tests {
 
     use super::*;
 
-    use bincode_next::config;
-    use bincode_next::serde::{decode_from_slice, encode_to_vec};
     use serde::de::value::{Error as ValueError, SeqDeserializer};
 
     #[test]
@@ -200,27 +189,6 @@ mod tests {
 
         assert_eq!(from_bytes, EdmGuid::from(uuid));
         assert_eq!(from_sequence, EdmGuid::from(uuid));
-
-        Ok(())
-    }
-
-    #[test]
-    fn binary_serde_preserves_uuid_bytes_and_rejects_malformed_strings(
-    ) -> Result<(), Box<dyn StdError>> {
-        let config = config::standard();
-        let uuid = Uuid::from_u128(0xa1a2_a3a4_b1b2_c1c2_d1d2_d3d4_d5d6_d7d8);
-        let guid = EdmGuid::from(uuid);
-        let malformed: EdmGuid = serde_json::from_value("$DEVICE_UUID".into())?;
-
-        let uuid_bytes = encode_to_vec(uuid, config)?;
-        let guid_bytes = encode_to_vec(&guid, config)?;
-
-        let (decoded, consumed) = decode_from_slice::<EdmGuid, _>(&uuid_bytes, config)?;
-
-        assert_eq!(guid_bytes, uuid_bytes);
-        assert_eq!(decoded, guid);
-        assert_eq!(consumed, uuid_bytes.len());
-        assert!(encode_to_vec(malformed, config).is_err());
 
         Ok(())
     }
