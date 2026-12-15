@@ -72,6 +72,23 @@ your client needs, or use `std-redfish` for a broad standard Redfish build.
   - Reads every resource through `CompatBmc`, so its wrappers and schema
     types read directly get the same platform repairs; a `RulesBmc`
     transport adds the caller's.
+  - Its wrappers read a collection that a service splits into pages with
+    `Members@odata.nextLink` whole. Each page is a request of its own,
+    repaired and cached like any other document, and its members are added
+    to the first page's; a member listed twice is kept once. A relative next
+    link resolves against the URI its page was requested with, and every
+    page is read from the same BMC: a link that names a host is read by its
+    path and query, and one whose path starts with `//`, or that holds a
+    backslash or a control character, is rejected; a space left unencoded is
+    read as `%20`. A link that repeats a page, leads past 1000 pages, or
+    leads to a page of another type fails the read with
+    `Error::NextLinkRejected`; a page that is not an object, or whose
+    `Members` or next link has the wrong JSON type, fails it with
+    `Error::Decode`. A collection inlined in another document that links to
+    a next page is read again from its first page, so its members come from
+    one sequence of pages, since a service need not keep pages consistent
+    over time. A schema type read directly through `ServiceRoot::compat()`
+    is one page.
 
 - `nv-redfish-bmc-mock`
   - Test BMC implementation used by integration tests and examples.

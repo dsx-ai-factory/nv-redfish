@@ -56,13 +56,13 @@ where
             // patched collections only having this cost on systems
             // that requires to pay the price.
             let patched_collection_ref = NavProperty::<Collection>::new_reference(nav.id().clone());
-            let collection = bmc.expand_property(&patched_collection_ref).await?;
+            let collection = bmc.expand_collection(&patched_collection_ref).await?;
             let patch_fn = patch_fn.map(AsRef::as_ref);
             let filter_fn = filter_fn.map(AsRef::as_ref);
             let members = collection.members(patch_fn, filter_fn)?;
             Ok(Arc::new(Self::convert_patched(collection.base(), members)))
         } else {
-            bmc.expand_property(nav).await
+            bmc.expand_collection(nav).await
         }
     }
 }

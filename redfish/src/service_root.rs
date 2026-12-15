@@ -250,10 +250,7 @@ impl<B: Bmc> ServiceRoot<B> {
     #[cfg(feature = "chassis")]
     pub async fn chassis_links(&self) -> Result<Option<Vec<ChassisLink<B>>>, Error<B>> {
         if let Some(collection) = &self.root.chassis {
-            let collection = collection
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let collection = self.bmc.get_collection(collection).await?;
             Ok(Some(
                 collection
                     .members

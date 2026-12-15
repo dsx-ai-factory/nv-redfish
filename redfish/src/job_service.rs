@@ -121,10 +121,12 @@ impl<B: Bmc> JobCollection<B> {
     ///
     /// Returns an error if the collection cannot be fetched.
     pub async fn member_links(&self) -> Result<Vec<JobLink<B>>, Error<B>> {
-        let collection = NavProperty::<JobCollectionSchema>::new_reference(self.id.clone())
-            .get(self.bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
+        let collection = self
+            .bmc
+            .get_collection(&NavProperty::<JobCollectionSchema>::new_reference(
+                self.id.clone(),
+            ))
+            .await?;
         Ok(collection
             .members
             .iter()

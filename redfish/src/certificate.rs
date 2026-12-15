@@ -74,13 +74,10 @@ impl<B: Bmc> CertificateCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<CertificateCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|data| Self {
-                bmc: bmc.clone(),
-                data,
-            })
+        bmc.get_collection(nav).await.map(|data| Self {
+            bmc: bmc.clone(),
+            data,
+        })
     }
 
     /// List the certificates in this collection.

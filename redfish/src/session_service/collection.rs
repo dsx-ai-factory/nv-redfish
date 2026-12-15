@@ -39,7 +39,7 @@ impl<B: Bmc> SessionCollection<B> {
         bmc: NvBmc<B>,
         collection_ref: &NavProperty<SessionCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(collection_ref).await?;
+        let collection = bmc.expand_collection(collection_ref).await?;
         Ok(Self { bmc, collection })
     }
 

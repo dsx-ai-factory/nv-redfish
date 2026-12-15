@@ -68,13 +68,10 @@ impl<B: Bmc> LenovoBootManagerCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<LenovoBootManagerCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|data| Self {
-                bmc: bmc.clone(),
-                data,
-            })
+        bmc.get_collection(nav).await.map(|data| Self {
+            bmc: bmc.clone(),
+            data,
+        })
     }
 
     /// Fetch one advertised boot-order category.

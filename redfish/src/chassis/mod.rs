@@ -101,7 +101,7 @@ impl<B: Bmc> ChassisCollection<B> {
                 .await
                 .map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
-            bmc.expand_property(&NavProperty::new_reference(
+            bmc.expand_collection(&NavProperty::new_reference(
                 format!("{}/Chassis", root.root.odata_id).into(),
             ))
             .await

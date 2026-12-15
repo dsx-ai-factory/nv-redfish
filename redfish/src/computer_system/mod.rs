@@ -134,7 +134,7 @@ impl<B: Bmc> SystemCollection<B> {
                 .await
                 .map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
-            bmc.expand_property(&NavProperty::new_reference(
+            bmc.expand_collection(&NavProperty::new_reference(
                 format!("{}/Systems", root.root.odata_id).into(),
             ))
             .await

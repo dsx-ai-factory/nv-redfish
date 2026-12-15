@@ -38,7 +38,10 @@ and optional `@odata.etag`.
 
 A `NavProperty<T>` holds either a URI reference or an expanded resource.
 Calling `get` fetches a reference through `Bmc`; for an expanded resource it
-returns a clone of the existing `Arc<T>` without I/O.
+returns a clone of the existing `Arc<T>` without I/O. An expanded collection
+that a service split into pages, decoded as a `NavProperty`, keeps its
+`Members@odata.nextLink` as the service sent it, and `members_next_link`
+returns it. Serializing the property does not write it back.
 
 The following small model illustrates the traits normally implemented by the
 CSDL compiler. The function accepts any `Bmc` implementation:

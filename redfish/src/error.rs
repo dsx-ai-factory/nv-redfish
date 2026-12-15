@@ -13,11 +13,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::bmc::MAX_COLLECTION_PAGES;
 #[cfg(feature = "task-service")]
 use crate::schema::message::Message;
 #[cfg(feature = "task-service")]
 use crate::schema::task::TaskState;
 use nv_redfish_core::Bmc;
+use nv_redfish_core::ODataId;
 use nv_redfish_quirks::CompatError;
 use nv_redfish_quirks::DecodeError;
 use serde_json::Error as JsonError;
@@ -96,6 +98,50 @@ pub enum Error<B: Bmc> {
     /// a resource after its repairs, or the reply to a write as it came.
     /// The error names the path to the property that failed.
     Decode(DecodeError),
+    /// A collection split into pages could not be read whole: a page's
+    /// `Members@odata.nextLink` was not followed. Its message shows the
+    /// paths of the collection and the link, and hides query values, which
+    /// can hold the service's continuation tokens.
+    NextLinkRejected {
+        /// The collection.
+        collection: ODataId,
+        /// The next link, as the service sent it.
+        link: String,
+        /// Why the link was not followed.
+        reason: NextLinkRejection,
+    },
+}
+
+/// Why a collection's `Members@odata.nextLink` was not followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextLinkRejection {
+    /// The link names no path to read from the BMC, such as a URN, or a
+    /// path that starts with `//`, which a transport could read from
+    /// another host. So does a link that holds a backslash or an ASCII
+    /// control character, neither of which a URI holds.
+    NotAPath,
+    /// The link leads back to a page the read already read.
+    RepeatsPage,
+    /// The link leads past the 1000 pages one read follows. A service that
+    /// links past them is treated as looping.
+    TooManyPages,
+    /// The link leads to a page whose `@odata.type`, without its version,
+    /// is not the first page's.
+    OtherType,
+}
+
+impl Display for NextLinkRejection {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::NotAPath => write!(f, "it names no path on the BMC"),
+            Self::RepeatsPage => write!(f, "it repeats a page"),
+            Self::TooManyPages => write!(
+                f,
+                "it leads past the {MAX_COLLECTION_PAGES} pages a read follows"
+            ),
+            Self::OtherType => write!(f, "it leads to a page of another type"),
+        }
+    }
 }
 
 impl<B: Bmc> Display for Error<B> {
@@ -105,6 +151,16 @@ impl<B: Bmc> Display for Error<B> {
             Self::Bmc(err) => write!(f, "BMC error: {err}"),
             Self::Json(err) => write!(f, "JSON error: {err}"),
             Self::Decode(err) => write!(f, "Decode error: {err}"),
+            Self::NextLinkRejected {
+                collection,
+                link,
+                reason,
+            } => write!(
+                f,
+                "Next link {} of collection {} not followed: {reason}",
+                without_query_values(link),
+                without_query_values(&collection.to_string()),
+            ),
             #[cfg(feature = "accounts")]
             Self::AccountSlotNotAvailable => {
                 write!(f, "Free account slot is not found")
@@ -175,6 +231,23 @@ impl<B: Bmc> Display for Error<B> {
             }
         }
     }
+}
+
+/// `uri` with the value of each query parameter hidden and no fragment.
+fn without_query_values(uri: &str) -> String {
+    let uri = uri.split_once('#').map_or(uri, |(uri, _)| uri);
+    let Some((path, query)) = uri.split_once('?') else {
+        return uri.to_owned();
+    };
+    let names: Vec<_> = query
+        .split('&')
+        .map(|parameter| {
+            parameter
+                .split_once('=')
+                .map_or_else(|| parameter.to_owned(), |(name, _)| format!("{name}=..."))
+        })
+        .collect();
+    format!("{path}?{}", names.join("&"))
 }
 
 impl<B: Bmc> Debug for Error<B> {

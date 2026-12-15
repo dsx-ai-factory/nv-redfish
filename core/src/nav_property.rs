@@ -47,6 +47,7 @@ use serde::de::Deserializer;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::Serializer;
+use std::fmt;
 use std::sync::Arc;
 
 /// Reference variant of the navigation property (only `@odata.id`
@@ -92,9 +93,15 @@ pub struct ReferenceLeaf {
     pub odata_id: ODataId,
 }
 
+/// The annotation that links a page of a collection to the next page.
+const MEMBERS_NEXT_LINK: &str = "Members@odata.nextLink";
+
 /// Container struct for the expanded property variant.
-#[derive(Debug)]
-pub struct Expanded<T>(Arc<T>);
+///
+/// Decoded as part of a [`NavProperty`], a collection expanded inline also
+/// keeps the `Members@odata.nextLink` it carried, which `T` does not read:
+/// see [`NavProperty::members_next_link`].
+pub struct Expanded<T>(Arc<T>, Option<serde_json::Value>);
 
 /// Deserializer that wraps the expanded property value into an `Arc`.
 impl<'de, T> Deserialize<'de> for Expanded<T>
@@ -105,8 +112,51 @@ where
     where
         D: Deserializer<'de>,
     {
-        T::deserialize(deserializer).map(Arc::new).map(Expanded)
+        T::deserialize(deserializer).map(|value| Self(Arc::new(value), None))
     }
+}
+
+/// A next link, when there is one, shows its path and the names of its
+/// query parameters: the values can be a service's continuation tokens.
+impl<T: fmt::Debug> fmt::Debug for Expanded<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut expanded = f.debug_tuple("Expanded");
+        expanded.field(&self.0);
+        if let Some(link) = &self.1 {
+            let link = match link {
+                serde_json::Value::String(link) => without_query_values(link),
+                other => other.to_string(),
+            };
+            expanded.field(&link);
+        }
+        expanded.finish()
+    }
+}
+
+/// The `Members@odata.nextLink` of `value` as it came, unless it is absent
+/// or null.
+fn members_next_link(value: &serde_json::Value) -> Option<serde_json::Value> {
+    value
+        .get(MEMBERS_NEXT_LINK)
+        .filter(|link| !link.is_null())
+        .cloned()
+}
+
+/// `uri` with the value of each query parameter hidden and no fragment.
+fn without_query_values(uri: &str) -> String {
+    let uri = uri.split_once('#').map_or(uri, |(uri, _)| uri);
+    let Some((path, query)) = uri.split_once('?') else {
+        return uri.to_owned();
+    };
+    let names: Vec<_> = query
+        .split('&')
+        .map(|parameter| {
+            parameter
+                .split_once('=')
+                .map_or_else(|| parameter.to_owned(), |(name, _)| format!("{name}=..."))
+        })
+        .collect();
+    format!("{path}?{}", names.join("&"))
 }
 
 /// Navigation property variants. All navigation properties in
@@ -140,9 +190,13 @@ where
             Ok(Self::Reference(reference))
         } else {
             // Non-reference payloads are always parsed as expanded `T`.
+            let members_next_link = members_next_link(&value);
             let expanded = serde_json::from_value::<T>(value)
                 .map_err(|err| de::Error::custom(err.to_string()))?;
-            Ok(Self::Expanded(Expanded(Arc::new(expanded))))
+            Ok(Self::Expanded(Expanded(
+                Arc::new(expanded),
+                members_next_link,
+            )))
         }
     }
 }
@@ -213,6 +267,23 @@ impl<T: EntityTypeRef> NavProperty<T> {
 }
 
 impl<T: EntityTypeRef> NavProperty<T> {
+    /// The `Members@odata.nextLink` of a collection expanded inline, as the
+    /// service sent it: the link to the page after the members it holds,
+    /// when the service split the collection into pages. A value that is
+    /// not a string is returned as it came, for the reader to reject.
+    /// `None` for a reference, or when the annotation was absent or null.
+    ///
+    /// It is set when the value is decoded as a `NavProperty`. It is not
+    /// written when the property is serialized, so it does not survive a
+    /// round trip, and an [`Expanded`] decoded on its own does not keep it.
+    #[must_use]
+    pub const fn members_next_link(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Expanded(v) => v.1.as_ref(),
+            Self::Reference(_) => None,
+        }
+    }
+
     /// Extract the identifier from a navigation property.
     #[must_use]
     pub fn id(&self) -> &ODataId {
@@ -371,6 +442,113 @@ mod tests {
             }
             NavProperty::Reference(_) => panic!("expected expanded variant"),
         }
+    }
+
+    const PAGED: &str = r#"{
+        "@odata.id": "/redfish/v1/Chassis",
+        "Name": "Chassis",
+        "Members@odata.nextLink": "/redfish/v1/Chassis?$skiptoken=opaque-value"
+    }"#;
+
+    #[test]
+    fn an_expanded_collection_keeps_its_members_next_link() {
+        let paged: NavProperty<DummyEntity> = serde_json::from_str(PAGED).unwrap();
+        assert_eq!(
+            paged.members_next_link(),
+            Some(&serde_json::json!(
+                "/redfish/v1/Chassis?$skiptoken=opaque-value"
+            ))
+        );
+
+        // A link that is not a string is kept for the reader to reject.
+        let malformed: NavProperty<DummyEntity> = serde_json::from_str(
+            r#"{ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis", "Members@odata.nextLink": 50 }"#,
+        )
+        .unwrap();
+        assert_eq!(malformed.members_next_link(), Some(&serde_json::json!(50)));
+
+        for whole in [
+            r#"{ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis" }"#,
+            r#"{ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis", "Members@odata.nextLink": null }"#,
+            r#"{ "@odata.id": "/redfish/v1/Chassis" }"#,
+        ] {
+            let whole: NavProperty<DummyEntity> = serde_json::from_str(whole).unwrap();
+            assert_eq!(whole.members_next_link(), None);
+        }
+    }
+
+    #[test]
+    fn serializing_writes_the_value_without_adding_a_next_link() {
+        // The link read with the property is not written back.
+        let paged: NavProperty<DummyEntity> = serde_json::from_str(PAGED).unwrap();
+        assert_eq!(
+            serde_json::to_value(&paged).unwrap(),
+            serde_json::json!({ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis" })
+        );
+
+        // A type that declares the annotation writes it once.
+        #[derive(Debug, Deserialize, Serialize)]
+        struct PagedCollection {
+            #[serde(rename = "@odata.id")]
+            odata_id: ODataId,
+            #[serde(rename = "Members@odata.nextLink")]
+            next_link: Option<String>,
+        }
+
+        impl EntityTypeRef for PagedCollection {
+            fn odata_id(&self) -> &ODataId {
+                &self.odata_id
+            }
+
+            fn etag(&self) -> Option<&ODataETag> {
+                None
+            }
+        }
+
+        let declared: NavProperty<PagedCollection> = serde_json::from_str(PAGED).unwrap();
+        let written = serde_json::to_string(&declared).unwrap();
+        assert_eq!(
+            written.matches("Members@odata.nextLink").count(),
+            1,
+            "{}",
+            written
+        );
+    }
+
+    #[test]
+    fn an_expanded_value_borrowing_from_its_input_decodes() {
+        #[derive(Debug, Deserialize)]
+        struct Borrowed<'a> {
+            #[serde(rename = "Name")]
+            name: &'a str,
+        }
+
+        let expanded: super::Expanded<Borrowed<'_>> =
+            serde_json::from_str(r#"{ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis" }"#)
+                .unwrap();
+        assert_eq!(expanded.0.name, "Chassis");
+    }
+
+    #[test]
+    fn debug_output_hides_the_query_values_of_a_next_link() {
+        let paged: NavProperty<DummyEntity> = serde_json::from_str(PAGED).unwrap();
+        let shown = format!("{paged:?}");
+        assert!(!shown.contains("opaque-value"), "{}", shown);
+        // A value without a next link shows as it always has.
+        let whole: NavProperty<DummyEntity> =
+            serde_json::from_str(r#"{ "@odata.id": "/redfish/v1/Chassis", "Name": "Chassis" }"#)
+                .unwrap();
+        assert!(
+            format!("{whole:?}").starts_with("Expanded(Expanded(DummyEntity {"),
+            "{:?}",
+            whole
+        );
+        assert!(format!("{whole:?}").ends_with("}))"), "{:?}", whole);
+        assert!(
+            shown.contains("/redfish/v1/Chassis?$skiptoken=..."),
+            "{}",
+            shown
+        );
     }
 
     #[test]
