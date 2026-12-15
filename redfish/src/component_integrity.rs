@@ -62,22 +62,13 @@ impl<B: Bmc> ComponentIntegrityCollection<B> {
 
     /// List the component-integrity resources advertised by this service.
     ///
-    /// On a platform with
-    /// [`BmcQuirks::bug_malformed_component_integrity_members`](nv_redfish_quirks::BmcQuirks::bug_malformed_component_integrity_members),
-    /// a member that does not decode is left out of the list.
-    ///
     /// # Errors
     ///
     /// Returns an error if fetching a collection member fails.
     pub async fn members(&self) -> Result<Vec<ComponentIntegrity<B>>, Error<B>> {
-        let skip_malformed = self.bmc.quirks.bug_malformed_component_integrity_members();
         let mut members = Vec::with_capacity(self.data.members.len());
         for member in &self.data.members {
-            match ComponentIntegrity::new(&self.bmc, member).await {
-                Ok(member) => members.push(member),
-                Err(Error::Decode(_)) if skip_malformed => {}
-                Err(error) => return Err(error),
-            }
+            members.push(ComponentIntegrity::new(&self.bmc, member).await?);
         }
         Ok(members)
     }

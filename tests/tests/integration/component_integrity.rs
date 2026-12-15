@@ -292,13 +292,13 @@ async fn component_integrity_returns_none_when_not_advertised() -> Result<(), Bo
 }
 
 /// Ingrasys lists `BlueField_0` without the required `TargetComponentURI`;
-/// on that platform the member is left out, and elsewhere it still fails the
-/// read.
+/// on that platform it reads with an empty link beside the other members,
+/// and elsewhere it still fails the read.
 #[tokio::test]
-async fn malformed_members_are_skipped_only_where_the_platform_lists_them(
+async fn a_member_without_a_target_uri_reads_only_where_the_platform_omits_it(
 ) -> Result<(), Box<dyn StdError>> {
     const BLUEFIELD_ID: &str = "/redfish/v1/ComponentIntegrity/BlueField_0";
-    for (vendor, skipped) in [("Ingrasys", true), ("NVIDIA", false)] {
+    for (vendor, repaired) in [("Ingrasys", true), ("NVIDIA", false)] {
         let bmc = Arc::new(Bmc::default());
         let root_id = ODataId::service_root();
         let mut root = service_root(&root_id, true, false);
@@ -335,7 +335,7 @@ async fn malformed_members_are_skipped_only_where_the_platform_lists_them(
                 "SPDM": { "Requester": { ODATA_ID: "/redfish/v1/Managers/" } }
             }),
         ));
-        if skipped {
+        if repaired {
             bmc.expect(Expect::get(
                 COMPONENT_ID,
                 json!({
@@ -352,12 +352,25 @@ async fn malformed_members_are_skipped_only_where_the_platform_lists_them(
         }
 
         let members = collection.members().await;
-        if skipped {
-            let ids: Vec<_> = members?
+        if repaired {
+            let targets: Vec<_> = members?
                 .iter()
-                .map(|member| member.raw().id.clone())
+                .map(|member| {
+                    let raw = member.raw();
+                    (raw.id.clone(), raw.target_component_uri.clone())
+                })
                 .collect();
-            assert_eq!(ids, ["HGX_IRoT_GPU_0"], "{vendor}");
+            assert_eq!(
+                targets,
+                [
+                    ("BlueField_0".to_string(), String::new()),
+                    (
+                        "HGX_IRoT_GPU_0".to_string(),
+                        "/redfish/v1/Chassis/HGX_IRoT_GPU_0".to_string()
+                    ),
+                ],
+                "{vendor}"
+            );
         } else {
             assert!(matches!(members, Err(Error::Decode(_))), "{vendor}");
         }

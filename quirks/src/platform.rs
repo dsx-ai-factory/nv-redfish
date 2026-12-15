@@ -90,6 +90,7 @@ enum Quirk {
     MissingChassisNameField,
     DpuOemComputerSystem,
     MissingUpdateServiceNameField,
+    MissingComponentIntegrityTargetUriField,
     CertificateTypeWrongPemChainCase,
     ComputerSystemsWrongLastResetTime,
     ComputerSystemsWrongBootProgressLastStateTime,
@@ -104,7 +105,6 @@ enum Quirk {
     CompositeBootOrderEntries,
     WrongComputerSystemMembers,
     WrongManagerMembers,
-    MalformedComponentIntegrityMembers,
     ResetToDefaultsTypeParameter,
     PowerSupplyLocationIndicatorObject,
     PowerShelfStates,
@@ -248,7 +248,7 @@ const RULES: &[Rule] = &[
     // their own vendor.
     Rule {
         covers: |root| root.vendor_is("Ingrasys"),
-        quirks: &[Quirk::MalformedComponentIntegrityMembers],
+        quirks: &[Quirk::MissingComponentIntegrityTargetUriField],
     },
     // Wiwynn ODM GB200 NVL trays, which report their own vendor rather
     // than `NVIDIA`.
@@ -424,6 +424,13 @@ impl BmcQuirks {
         self.has(Quirk::MissingUpdateServiceNameField)
     }
 
+    /// Ingrasys trays list a `ComponentIntegrity` member, `BlueField_0`,
+    /// without the `TargetComponentURI` the schema requires, which fails
+    /// every read of it, the collection's members included.
+    pub(crate) fn bug_missing_component_integrity_target_uri_field(&self) -> bool {
+        self.has(Quirk::MissingComponentIntegrityTargetUriField)
+    }
+
     /// The H100 Viking reports the standard `PEMchain` certificate type as
     /// `PEMChain`.
     pub(crate) fn certificate_type_wrong_pem_chain_case(&self) -> bool {
@@ -455,6 +462,7 @@ impl BmcQuirks {
     pub(crate) fn bug_empty_pcie_interface(&self) -> bool {
         self.has(Quirk::EmptyPcieInterface)
     }
+
     /// Event records in the SSE payload omit `MemberId`.
     pub(crate) fn event_service_sse_no_member_id(&self) -> bool {
         self.has(Quirk::SseNoMemberId)
@@ -515,15 +523,6 @@ impl BmcQuirks {
                 || odata_id.ends_with("/HGX_BMC_0")
                 || odata_id.ends_with("/HGX_FabricManager_0")
         })
-    }
-
-    /// Ingrasys trays list a `ComponentIntegrity` member, `BlueField_0`,
-    /// without the `TargetComponentURI` the schema requires; a member that
-    /// does not decode is left out of the collection rather than failing
-    /// the whole read.
-    #[must_use]
-    pub fn bug_malformed_component_integrity_members(&self) -> bool {
-        self.has(Quirk::MalformedComponentIntegrityMembers)
     }
 
     /// Lite-On power shelves advertise `ResetType` for
@@ -776,7 +775,7 @@ mod tests {
             (json!({ "Vendor": "Nvidia", "Product": "Other" }), &[]),
             (
                 json!({ "Vendor": "Ingrasys", "Product": "IGS-VR-NVL72", "Oem": { "Ami": {} } }),
-                &[Quirk::MalformedComponentIntegrityMembers],
+                &[Quirk::MissingComponentIntegrityTargetUriField],
             ),
             (
                 json!({ "Vendor": "WIWYNN" }),

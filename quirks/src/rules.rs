@@ -90,6 +90,11 @@ const RULES: &[Rule] = &[
         fix: fixes::advertise_bluefield_nvidia_chassis_reset,
     },
     Rule {
+        resource_type: "ComponentIntegrity",
+        enabled: BmcQuirks::bug_missing_component_integrity_target_uri_field,
+        fix: fixes::add_default_component_integrity_target_uri,
+    },
+    Rule {
         resource_type: "ComputerSystem",
         enabled: BmcQuirks::computer_systems_wrong_last_reset_time,
         fix: fixes::remove_wrong_last_reset_time,
@@ -487,6 +492,41 @@ mod tests {
         assert_eq!(repaired(&lenovo_ami, vroc.clone()), vroc);
         let hpe = enabled_for(&json!({ "Vendor": "HPE" }));
         assert_eq!(repaired(&hpe, vroc.clone()), vroc);
+    }
+
+    #[test]
+    fn a_missing_component_integrity_target_uri_reads_as_empty() {
+        let ingrasys = enabled_for(&json!({ "Vendor": "Ingrasys" }));
+        let bluefield = json!({
+            "@odata.id": "/redfish/v1/ComponentIntegrity/BlueField_0",
+            "@odata.type": "#ComponentIntegrity.v1_0_0.ComponentIntegrity",
+            "Id": "BlueField_0",
+        });
+        assert_eq!(
+            repaired(&ingrasys, bluefield.clone())["TargetComponentURI"],
+            ""
+        );
+
+        // An expanded collection carries the member inline.
+        let collection = json!({
+            "@odata.id": "/redfish/v1/ComponentIntegrity",
+            "@odata.type": "#ComponentIntegrityCollection.ComponentIntegrityCollection",
+            "Members": [bluefield],
+        });
+        assert_eq!(
+            repaired(&ingrasys, collection)["Members"][0]["TargetComponentURI"],
+            ""
+        );
+
+        let reported = json!({
+            "@odata.type": "#ComponentIntegrity.v1_0_0.ComponentIntegrity",
+            "Id": "IRoT_CX_0",
+            "TargetComponentURI": "/redfish/v1/Chassis/IRoT_CX_0",
+        });
+        assert_eq!(repaired(&ingrasys, reported.clone()), reported);
+
+        let nvidia = enabled_for(&json!({ "Vendor": "NVIDIA", "Product": "VR NVL72" }));
+        assert_eq!(repaired(&nvidia, bluefield.clone()), bluefield);
     }
 
     #[test]
