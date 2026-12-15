@@ -95,6 +95,7 @@ enum Quirk {
     ComputerSystemsWrongBootProgressLastStateTime,
     EmptyNetworkAdapterControllers,
     EmptyPcieInterface,
+    NullSnmpCommunityStrings,
     SseNoMemberId,
     SseEmptyLogEntry,
     SseWrongTimestampOffset,
@@ -104,6 +105,7 @@ enum Quirk {
     CompositeBootOrderEntries,
     WrongComputerSystemMembers,
     WrongManagerMembers,
+    MalformedComponentIntegrityMembers,
     ResetToDefaultsTypeParameter,
     PowerSupplyLocationIndicatorObject,
     PowerShelfStates,
@@ -241,6 +243,15 @@ const RULES: &[Rule] = &[
             Quirk::IncompleteAccountServiceCertificateCollection,
             Quirk::DpuOemComputerSystem,
             Quirk::NullableMembers,
+        ],
+    },
+    // Ingrasys ODM Vera Rubin NVL trays, on AMI's OpenBMC firmware under
+    // their own vendor.
+    Rule {
+        covers: |root| root.vendor_is("Ingrasys"),
+        quirks: &[
+            Quirk::NullSnmpCommunityStrings,
+            Quirk::MalformedComponentIntegrityMembers,
         ],
     },
     // Wiwynn ODM GB200 NVL trays, which report their own vendor rather
@@ -449,6 +460,14 @@ impl BmcQuirks {
         self.has(Quirk::EmptyPcieInterface)
     }
 
+    /// Ingrasys trays report an unset SNMP community as a `null` entry in
+    /// `ManagerNetworkProtocol.SNMP.CommunityStrings`. The schema types the
+    /// entries as objects, so the whole network protocol resource fails to
+    /// read.
+    pub(crate) fn bug_null_snmp_community_strings(&self) -> bool {
+        self.has(Quirk::NullSnmpCommunityStrings)
+    }
+
     /// Event records in the SSE payload omit `MemberId`.
     pub(crate) fn event_service_sse_no_member_id(&self) -> bool {
         self.has(Quirk::SseNoMemberId)
@@ -509,6 +528,15 @@ impl BmcQuirks {
                 || odata_id.ends_with("/HGX_BMC_0")
                 || odata_id.ends_with("/HGX_FabricManager_0")
         })
+    }
+
+    /// Ingrasys trays list a `ComponentIntegrity` member, `BlueField_0`,
+    /// without the `TargetComponentURI` the schema requires; a member that
+    /// does not decode is left out of the collection rather than failing
+    /// the whole read.
+    #[must_use]
+    pub fn bug_malformed_component_integrity_members(&self) -> bool {
+        self.has(Quirk::MalformedComponentIntegrityMembers)
     }
 
     /// Lite-On power shelves advertise `ResetType` for
@@ -759,6 +787,13 @@ mod tests {
                 &[Quirk::UnadvertisedNvidiaChassisReset],
             ),
             (json!({ "Vendor": "Nvidia", "Product": "Other" }), &[]),
+            (
+                json!({ "Vendor": "Ingrasys", "Product": "IGS-VR-NVL72", "Oem": { "Ami": {} } }),
+                &[
+                    Quirk::NullSnmpCommunityStrings,
+                    Quirk::MalformedComponentIntegrityMembers,
+                ],
+            ),
             (
                 json!({ "Vendor": "WIWYNN" }),
                 &[Quirk::SseNoMemberId, Quirk::SseMissingEventType],
