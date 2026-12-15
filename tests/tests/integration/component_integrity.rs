@@ -291,6 +291,94 @@ async fn component_integrity_returns_none_when_not_advertised() -> Result<(), Bo
     Ok(())
 }
 
+/// Ingrasys lists `BlueField_0` without the required `TargetComponentURI`;
+/// on that platform it reads with an empty link beside the other members,
+/// and elsewhere it still fails the read.
+#[tokio::test]
+async fn a_member_without_a_target_uri_reads_only_where_the_platform_omits_it(
+) -> Result<(), Box<dyn StdError>> {
+    const BLUEFIELD_ID: &str = "/redfish/v1/ComponentIntegrity/BlueField_0";
+    for (vendor, repaired) in [("Ingrasys", true), ("NVIDIA", false)] {
+        let bmc = Arc::new(Bmc::default());
+        let root_id = ODataId::service_root();
+        let mut root = service_root(&root_id, true, false);
+        root["Vendor"] = json!(vendor);
+        bmc.expect(Expect::get(&root_id, root));
+        let root = ServiceRoot::new(bmc.clone()).await?;
+
+        bmc.expect(Expect::get(
+            COLLECTION_ID,
+            json!({
+                ODATA_ID: COLLECTION_ID,
+                ODATA_TYPE: "#ComponentIntegrityCollection.ComponentIntegrityCollection",
+                "Name": "Component Integrity Collection",
+                "Members": [{ ODATA_ID: BLUEFIELD_ID }, { ODATA_ID: COMPONENT_ID }],
+                "Members@odata.count": 2
+            }),
+        ));
+        let collection = root
+            .component_integrity()
+            .await?
+            .expect("ComponentIntegrity is advertised");
+
+        bmc.expect(Expect::get(
+            BLUEFIELD_ID,
+            json!({
+                ODATA_ID: BLUEFIELD_ID,
+                ODATA_TYPE: "#ComponentIntegrity.v1_0_0.ComponentIntegrity",
+                "ComponentIntegrityEnabled": true,
+                "ComponentIntegrityType": "SPDM",
+                "ComponentIntegrityTypeVersion": "1.2.0",
+                "Id": "BlueField_0",
+                "Links": { "ComponentsProtected": [] },
+                "Name": "SPDM Integrity for BlueField_0",
+                "SPDM": { "Requester": { ODATA_ID: "/redfish/v1/Managers/" } }
+            }),
+        ));
+        if repaired {
+            bmc.expect(Expect::get(
+                COMPONENT_ID,
+                json!({
+                    ODATA_ID: COMPONENT_ID,
+                    ODATA_TYPE: "#ComponentIntegrity.v1_0_0.ComponentIntegrity",
+                    "ComponentIntegrityEnabled": true,
+                    "ComponentIntegrityType": "SPDM",
+                    "ComponentIntegrityTypeVersion": "1.1.0",
+                    "Id": "HGX_IRoT_GPU_0",
+                    "Name": "SPDM Integrity for HGX_IRoT_GPU_0",
+                    "TargetComponentURI": "/redfish/v1/Chassis/HGX_IRoT_GPU_0"
+                }),
+            ));
+        }
+
+        let members = collection.members().await;
+        if repaired {
+            let targets: Vec<_> = members?
+                .iter()
+                .map(|member| {
+                    let raw = member.raw();
+                    (raw.id.clone(), raw.target_component_uri.clone())
+                })
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    ("BlueField_0".to_string(), String::new()),
+                    (
+                        "HGX_IRoT_GPU_0".to_string(),
+                        "/redfish/v1/Chassis/HGX_IRoT_GPU_0".to_string()
+                    ),
+                ],
+                "{vendor}"
+            );
+        } else {
+            assert!(matches!(members, Err(Error::Decode(_))), "{vendor}");
+        }
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn spdm_signed_measurements_require_advertised_action() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());

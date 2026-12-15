@@ -90,6 +90,7 @@ enum Quirk {
     MissingChassisNameField,
     DpuOemComputerSystem,
     MissingUpdateServiceNameField,
+    MissingComponentIntegrityTargetUriField,
     CertificateTypeWrongPemChainCase,
     ComputerSystemsWrongLastResetTime,
     ComputerSystemsWrongBootProgressLastStateTime,
@@ -242,6 +243,12 @@ const RULES: &[Rule] = &[
             Quirk::DpuOemComputerSystem,
             Quirk::NullableMembers,
         ],
+    },
+    // Ingrasys ODM Vera Rubin NVL trays, on AMI's OpenBMC firmware under
+    // their own vendor.
+    Rule {
+        covers: |root| root.vendor_is("Ingrasys"),
+        quirks: &[Quirk::MissingComponentIntegrityTargetUriField],
     },
     // Wiwynn ODM GB200 NVL trays, which report their own vendor rather
     // than `NVIDIA`.
@@ -415,6 +422,13 @@ impl BmcQuirks {
     /// The update service omits `Name`, which every resource requires.
     pub(crate) fn bug_missing_update_service_name_field(&self) -> bool {
         self.has(Quirk::MissingUpdateServiceNameField)
+    }
+
+    /// Ingrasys trays list a `ComponentIntegrity` member, `BlueField_0`,
+    /// without the `TargetComponentURI` the schema requires, which fails
+    /// every read of it, the collection's members included.
+    pub(crate) fn bug_missing_component_integrity_target_uri_field(&self) -> bool {
+        self.has(Quirk::MissingComponentIntegrityTargetUriField)
     }
 
     /// The H100 Viking reports the standard `PEMchain` certificate type as
@@ -759,6 +773,10 @@ mod tests {
                 &[Quirk::UnadvertisedNvidiaChassisReset],
             ),
             (json!({ "Vendor": "Nvidia", "Product": "Other" }), &[]),
+            (
+                json!({ "Vendor": "Ingrasys", "Product": "IGS-VR-NVL72", "Oem": { "Ami": {} } }),
+                &[Quirk::MissingComponentIntegrityTargetUriField],
+            ),
             (
                 json!({ "Vendor": "WIWYNN" }),
                 &[Quirk::SseNoMemberId, Quirk::SseMissingEventType],

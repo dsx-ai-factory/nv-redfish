@@ -112,6 +112,19 @@ pub fn add_default_chassis_name(v: Value) -> Value {
     }
 }
 
+// `TargetComponentURI` is required, but Ingrasys omits it on `BlueField_0`.
+// An empty value stands for the link the BMC did not report; a reported
+// link is left as it came.
+pub fn add_default_component_integrity_target_uri(v: Value) -> Value {
+    if let Value::Object(mut obj) = v {
+        obj.entry("TargetComponentURI")
+            .or_insert(Value::String(String::new()));
+        Value::Object(obj)
+    } else {
+        v
+    }
+}
+
 // BlueField-4 serves `NvidiaChassis.Reset` on its `BlueField_0` chassis
 // without advertising it; the action is advertised at the target the BMC
 // serves, and an advertised one is left as it came.
