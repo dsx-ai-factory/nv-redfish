@@ -110,11 +110,6 @@ const RULES: &[Rule] = &[
         fix: fixes::remove_empty_pcie_interface,
     },
     Rule {
-        resource_type: "ManagerNetworkProtocol",
-        enabled: BmcQuirks::bug_null_snmp_community_strings,
-        fix: fixes::remove_null_snmp_community_strings,
-    },
-    Rule {
         resource_type: "ComputerSystem",
         enabled: BmcQuirks::vera_rubin_composite_boot_order_entries,
         fix: fixes::normalize_vera_rubin_composite_boot_order,
@@ -492,34 +487,6 @@ mod tests {
         assert_eq!(repaired(&lenovo_ami, vroc.clone()), vroc);
         let hpe = enabled_for(&json!({ "Vendor": "HPE" }));
         assert_eq!(repaired(&hpe, vroc.clone()), vroc);
-    }
-
-    #[test]
-    fn a_null_snmp_community_is_removed() {
-        let ingrasys = enabled_for(&json!({ "Vendor": "Ingrasys" }));
-        let protocol = |communities: Value| {
-            json!({
-                "@odata.type": "#ManagerNetworkProtocol.v1_10_1.ManagerNetworkProtocol",
-                "Id": "NetworkProtocol",
-                "SNMP": { "CommunityStrings": communities, "ProtocolEnabled": true },
-            })
-        };
-        let public = json!({ "Name": "public", "AccessMode": "Limited" });
-
-        assert_eq!(
-            repaired(&ingrasys, protocol(json!([null]))),
-            protocol(json!([]))
-        );
-        assert_eq!(
-            repaired(&ingrasys, protocol(json!([null, public]))),
-            protocol(json!([public]))
-        );
-
-        let hpe = enabled_for(&json!({ "Vendor": "HPE" }));
-        assert_eq!(
-            repaired(&hpe, protocol(json!([null]))),
-            protocol(json!([null]))
-        );
     }
 
     #[test]

@@ -305,6 +305,56 @@ async fn network_protocol_accepts_null_ntp_server_entries() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Ingrasys reports its one unset SNMP community slot as `null`.
+#[test]
+async fn network_protocol_accepts_null_snmp_community_entries() -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = ids();
+    let manager = get_manager_with_root_fields(
+        bmc.clone(),
+        &ids,
+        json!({ "Vendor": "Ingrasys" }),
+        manager_payload_with_fields(
+            &ids,
+            json!({ "NetworkProtocol": { ODATA_ID: &ids.manager_network_protocol_id } }),
+        ),
+    )
+    .await?;
+
+    bmc.expect(Expect::get(
+        &ids.manager_network_protocol_id,
+        json!({
+            ODATA_ID: &ids.manager_network_protocol_id,
+            ODATA_TYPE: MANAGER_NETWORK_PROTOCOL_DATA_TYPE,
+            "Id": "NetworkProtocol",
+            "Name": "Manager Network Protocol",
+            "SNMP": {
+                "CommunityStrings": [null],
+                "EnableSNMPv1": true,
+                "EnableSNMPv2c": true,
+                "EnableSNMPv3": true,
+                "ProtocolEnabled": true
+            },
+            "IPMI": { "Port": 623 }
+        }),
+    ));
+
+    let network = manager.network_protocol().await?.unwrap();
+    let raw = network.raw();
+    let communities = raw
+        .snmp
+        .as_ref()
+        .unwrap()
+        .community_strings
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    assert!(matches!(communities.as_slice(), [None]));
+    assert_eq!(raw.ipmi.as_ref().unwrap().port, Some(Some(623)));
+    Ok(())
+}
+
 #[test]
 async fn manager_accepts_null_ntp_servers_in_expanded_link() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());

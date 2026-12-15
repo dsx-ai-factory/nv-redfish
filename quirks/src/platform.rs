@@ -95,7 +95,6 @@ enum Quirk {
     ComputerSystemsWrongBootProgressLastStateTime,
     EmptyNetworkAdapterControllers,
     EmptyPcieInterface,
-    NullSnmpCommunityStrings,
     SseNoMemberId,
     SseEmptyLogEntry,
     SseWrongTimestampOffset,
@@ -249,10 +248,7 @@ const RULES: &[Rule] = &[
     // their own vendor.
     Rule {
         covers: |root| root.vendor_is("Ingrasys"),
-        quirks: &[
-            Quirk::NullSnmpCommunityStrings,
-            Quirk::MalformedComponentIntegrityMembers,
-        ],
+        quirks: &[Quirk::MalformedComponentIntegrityMembers],
     },
     // Wiwynn ODM GB200 NVL trays, which report their own vendor rather
     // than `NVIDIA`.
@@ -459,15 +455,6 @@ impl BmcQuirks {
     pub(crate) fn bug_empty_pcie_interface(&self) -> bool {
         self.has(Quirk::EmptyPcieInterface)
     }
-
-    /// Ingrasys trays report an unset SNMP community as a `null` entry in
-    /// `ManagerNetworkProtocol.SNMP.CommunityStrings`. The schema types the
-    /// entries as objects, so the whole network protocol resource fails to
-    /// read.
-    pub(crate) fn bug_null_snmp_community_strings(&self) -> bool {
-        self.has(Quirk::NullSnmpCommunityStrings)
-    }
-
     /// Event records in the SSE payload omit `MemberId`.
     pub(crate) fn event_service_sse_no_member_id(&self) -> bool {
         self.has(Quirk::SseNoMemberId)
@@ -789,10 +776,7 @@ mod tests {
             (json!({ "Vendor": "Nvidia", "Product": "Other" }), &[]),
             (
                 json!({ "Vendor": "Ingrasys", "Product": "IGS-VR-NVL72", "Oem": { "Ami": {} } }),
-                &[
-                    Quirk::NullSnmpCommunityStrings,
-                    Quirk::MalformedComponentIntegrityMembers,
-                ],
+                &[Quirk::MalformedComponentIntegrityMembers],
             ),
             (
                 json!({ "Vendor": "WIWYNN" }),

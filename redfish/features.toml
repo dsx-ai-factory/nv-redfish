@@ -387,6 +387,7 @@ patterns = [
 ]
 rigid_arrays = [
     "ManagerNetworkProtocol.*.NTPProtocol/NTPServers",
+    "ManagerNetworkProtocol.*.SNMPProtocol/CommunityStrings",
 ]
 
 [[features]]

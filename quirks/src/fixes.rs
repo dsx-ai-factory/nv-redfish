@@ -174,16 +174,6 @@ pub fn remove_empty_pcie_interface(v: Value) -> Value {
     }
 }
 
-// `SNMP.CommunityStrings` entries are `SnmpCommunity` objects, but Ingrasys
-// reports an unset community as `null`; those entries are removed. The
-// communities it does report are left as they came.
-pub fn remove_null_snmp_community_strings(mut v: Value) -> Value {
-    if let Some(Value::Array(communities)) = v.pointer_mut("/SNMP/CommunityStrings") {
-        communities.retain(|community| !community.is_null());
-    }
-    v
-}
-
 // `LastResetTime` is an `Edm.DateTimeOffset`, but some systems put
 // `0000-00-00T00:00:00+00:00` there, which does not conform to its ABNF;
 // the field is removed.
