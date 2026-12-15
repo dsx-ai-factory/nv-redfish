@@ -268,6 +268,8 @@ pub trait HttpClient: Send + Sync {
 /// Cross-origin values are rejected before transport so callers can inspect and
 /// handle those targets explicitly.
 ///
+/// Typed resource operations reject OData identifiers with nonempty URI fragments.
+///
 /// # Type Parameters
 ///
 /// * `C` - The HTTP client implementation to use
@@ -456,14 +458,26 @@ impl RedfishEndpoint {
         url
     }
 
-    /// Convert an OData identifier to an endpoint URL without its fragment.
+    /// Convert an OData identifier to an endpoint URL.
     ///
     /// Absolute and network-path identifiers must have the BMC origin. Path-only
     /// identifiers replace the endpoint path, even without a leading slash.
     /// Query tokens keep their encoding and remain separate from the path.
+    /// Reject nonempty fragments to avoid targeting the containing resource.
     fn with_odata_id(&self, id: &ODataId) -> Result<Url, RejectedUriReferenceError> {
         let id = id.to_string();
-        let id = id.split_once('#').map_or(id.as_str(), |(id, _)| id);
+
+        let id = match id.split_once('#') {
+            None => id.as_str(),
+            Some((id, "")) => id,
+            Some(_) => {
+                return Err(RejectedUriReferenceError {
+                    reason: String::from(
+                        "OData identifiers with nonempty URI fragments are not supported",
+                    ),
+                });
+            }
+        };
 
         // Resolve non-relative parse errors as well so malformed authorities are rejected.
         let mut url = if id.starts_with("//")
@@ -1081,24 +1095,16 @@ mod tests {
 
         let cases = [
             (
-                "https://BMC.EXAMPLE:443/redfish/v1/Systems/1?token=a%2Fb%2Bc#member",
+                "https://BMC.EXAMPLE:443/redfish/v1/Systems/1?token=a%2Fb%2Bc",
                 "https://bmc.example/redfish/v1/Systems/1?token=a%2Fb%2Bc",
             ),
             (
-                "//bmc.example/redfish/v1/Systems/1?token=a%23b#member",
+                "//bmc.example/redfish/v1/Systems/1?token=a%23b",
                 "https://bmc.example/redfish/v1/Systems/1?token=a%23b",
             ),
             (
-                "/redfish/v1/Systems/1#member",
+                "/redfish/v1/Systems/1#",
                 "https://bmc.example/redfish/v1/Systems/1",
-            ),
-            (
-                "redfish/v1/Systems/1#member?ignored=true",
-                "https://bmc.example/redfish/v1/Systems/1",
-            ),
-            (
-                "/redfish/v1/Systems/1?token=a%2Fb#member?ignored=true",
-                "https://bmc.example/redfish/v1/Systems/1?token=a%2Fb",
             ),
             (
                 "/redfish/v1/Systems/1",
@@ -1120,10 +1126,11 @@ mod tests {
     }
 
     #[test]
-    fn odata_id_rejects_other_origins_and_malformed_authorities() -> Result<(), Box<dyn Error>> {
+    fn odata_id_rejects_unsupported_references() -> Result<(), Box<dyn Error>> {
         let endpoint = RedfishEndpoint::new(Url::parse("https://bmc.example")?);
 
         let cases = [
+            ("redfish/v1/Chassis/1/Thermal#/Redundancy/0", "URI fragment"),
             ("http://bmc.example/redfish/v1/Systems/1", "not same-origin"),
             (
                 "https://other.example/redfish/v1/Systems/1",

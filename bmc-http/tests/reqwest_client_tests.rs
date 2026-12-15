@@ -82,10 +82,7 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(&format!(
-            "{}{resource_path}#member?ignored=true",
-            mock_server.uri()
-        ));
+        let resource_id = create_odata_id(&format!("{}{resource_path}", mock_server.uri()));
 
         let result = bmc.get::<TestResource>(&resource_id).await;
 
@@ -206,7 +203,7 @@ mod reqwest_client_tests {
         let bmc = create_test_bmc(&mock_server);
 
         let resource_id = create_odata_id(&format!(
-            "{}{resource_path}?$skiptoken=abc#member",
+            "{}{resource_path}?$skiptoken=abc",
             mock_server.uri()
         ));
 
@@ -240,7 +237,7 @@ mod reqwest_client_tests {
         let bmc = create_test_bmc(&mock_server);
 
         let resource_id = create_odata_id(&format!(
-            "//{}{resource_path}?$skiptoken=abc#member",
+            "//{}{resource_path}?$skiptoken=abc",
             mock_server.address()
         ));
 
@@ -254,32 +251,46 @@ mod reqwest_client_tests {
     }
 
     #[tokio::test]
-    async fn odata_requests_reject_other_origins_before_transport(
+    async fn odata_requests_reject_unsupported_references_before_transport(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mock_server = MockServer::start().await;
         let other_server = MockServer::start().await;
         let bmc = create_test_bmc(&mock_server);
-        let id = create_odata_id(&format!("{}/redfish/v1/Systems/1", other_server.uri()));
+
+        let ids = [
+            create_odata_id(&format!("{}/redfish/v1/Systems/1", other_server.uri())),
+            create_odata_id(&format!(
+                "{}/redfish/v1/Chassis/1/Thermal#/Redundancy/0",
+                mock_server.uri()
+            )),
+        ];
 
         let request = UpdateRequest {
             name: None,
             value: Some(1),
         };
 
-        let result = bmc.get::<TestResource>(&id).await;
+        for id in ids {
+            let result = bmc.get::<TestResource>(&id).await;
 
-        assert!(matches!(result, Err(BmcError::InvalidRequest(_))));
+            assert!(matches!(result, Err(BmcError::InvalidRequest(_))), "{}", id);
 
-        let result = bmc.get_repaired::<TestResource>(&id, &NoRepair).await;
+            let result = bmc.get_repaired::<TestResource>(&id, &NoRepair).await;
 
-        assert!(matches!(
-            result,
-            Err(RepairError::Transport(BmcError::InvalidRequest(_)))
-        ));
+            assert!(
+                matches!(
+                    result,
+                    Err(RepairError::Transport(BmcError::InvalidRequest(_)))
+                ),
+                "{}",
+                id
+            );
 
-        let result = bmc.update::<_, TestResource>(&id, None, &request).await;
+            let result = bmc.update::<_, TestResource>(&id, None, &request).await;
 
-        assert!(matches!(result, Err(BmcError::InvalidRequest(_))));
+            assert!(matches!(result, Err(BmcError::InvalidRequest(_))), "{}", id);
+        }
+
         assert!(mock_server.received_requests().await.unwrap().is_empty());
         assert!(other_server.received_requests().await.unwrap().is_empty());
 
@@ -926,10 +937,7 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(&format!(
-            "//{}{resource_path}#member",
-            mock_server.address()
-        ));
+        let resource_id = create_odata_id(&format!("//{}{resource_path}", mock_server.address()));
 
         let result = bmc
             .update::<UpdateRequest, TestResource>(&resource_id, Some(&etag), &update_request)
@@ -1105,7 +1113,7 @@ mod reqwest_client_tests {
 
         let bmc = create_test_bmc(&mock_server);
 
-        let resource_id = create_odata_id(&format!("{}{resource_path}#member", mock_server.uri()));
+        let resource_id = create_odata_id(&format!("{}{resource_path}", mock_server.uri()));
         let response = bmc.delete::<TestResource>(&resource_id).await?;
 
         assert!(matches!(response, ModificationResponse::Empty));
