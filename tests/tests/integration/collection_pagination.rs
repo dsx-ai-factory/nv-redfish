@@ -133,10 +133,12 @@ async fn a_custom_fetcher_keeps_previous_results_on_failure() {
     let failed = pages
         .next_with(|id| {
             assert_eq!(id.to_string(), "/memory?cursor=2");
-            ready(Err::<MemoryCollection, _>("timeout"))
+            ready(Err::<MemoryCollection, _>("/memory?cursor=secret"))
         })
         .await;
-    assert_eq!(failed.unwrap_err(), PageError::Fetch("timeout"));
+    let error = failed.unwrap_err();
+    assert_eq!(error, PageError::Fetch("/memory?cursor=secret"));
+    assert!(!format!("{error:?} {error}").contains("secret"));
     assert_eq!(first.members()[0].id().to_string(), "/memory/1");
     assert!(pages.next(&Bmc::default()).await.unwrap().is_none());
 }
@@ -186,4 +188,56 @@ async fn cancelling_a_pending_fetch_does_not_advance_the_cursor() {
         .unwrap();
     assert!(page.is_some());
     assert!(pages.next(&Bmc::default()).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn http_preserves_opaque_queries_and_rejects_a_different_collection() {
+    use nv_redfish::bmc_http::{reqwest::Client, BmcCredentials, CacheSettings, HttpBmc};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let endpoint = Url::parse(&server.uri()).unwrap();
+    let bmc = HttpBmc::new(
+        Client::new().unwrap(),
+        endpoint.clone(),
+        BmcCredentials::new("test".into(), "test".into()),
+        CacheSettings::default(),
+    );
+    let uri = "/systems/1/memory";
+    let token = "$skiptoken=a%2Bb%26c";
+    let mut other = document(vec![], None);
+    other["@odata.type"] = json!("#ProcessorCollection.ProcessorCollection");
+    for (query, body) in [
+        (None, document(vec![], Some("?$skiptoken=a%2Bb%26c"))),
+        (Some(token), other),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(uri))
+            .and(move |req: &wiremock::Request| req.url.query() == query)
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let mut pages = Pages::<MemoryCollection>::new(endpoint, ODataId::from(uri.to_owned()));
+    assert!(pages.next(&bmc).await.unwrap().is_some());
+    assert!(matches!(
+        pages.next(&bmc).await,
+        Err(PageError::TypeMismatch)
+    ));
+    assert!(pages.next(&bmc).await.unwrap().is_none());
+}
+
+#[test]
+fn malformed_annotations_fail_decoding() {
+    for (key, bad) in [
+        ("Members@odata.nextLink", json!(42)),
+        ("Members@odata.count", json!(-1)),
+    ] {
+        let mut body = document(vec![], None);
+        body[key] = bad;
+        assert!(serde_json::from_value::<MemoryCollection>(body).is_err());
+    }
 }

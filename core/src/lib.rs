@@ -169,6 +169,8 @@ pub trait CollectionPage: EntityTypeRef {
     /// Entity addressed by each member link.
     type Member: EntityTypeRef;
 
+    /// Collection type reported by the service in `@odata.type`.
+    fn odata_type(&self) -> &str;
     /// Members in the order supplied on this page.
     fn members(&self) -> &[NavProperty<Self::Member>];
 

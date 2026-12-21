@@ -51,7 +51,7 @@ use std::sync::Arc;
 use url::{Position, Url};
 
 /// Failure while resolving or fetching a collection page.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PageError<E> {
     /// A link was invalid or would leave the configured BMC.
@@ -60,18 +60,28 @@ pub enum PageError<E> {
     Cycle,
     /// The page budget would be exceeded.
     Limit,
-    /// The caller's fetch operation failed.
+    /// A later page reported a different `@odata.type`.
+    TypeMismatch,
+    /// The caller's fetch operation failed. Inspect the source with care as
+    /// transport errors can contain continuation tokens.
     Fetch(E),
 }
 
-impl<E: fmt::Display> fmt::Display for PageError<E> {
+impl<E> fmt::Display for PageError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidLink => f.write_str("invalid collection page link"),
             Self::Cycle => f.write_str("repeated collection page"),
             Self::Limit => f.write_str("collection page limit reached"),
-            Self::Fetch(err) => write!(f, "collection page read failed: {err}"),
+            Self::TypeMismatch => f.write_str("collection type changed between pages"),
+            Self::Fetch(_) => f.write_str("collection page read failed"),
         }
+    }
+}
+
+impl<E> fmt::Debug for PageError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 
@@ -91,6 +101,7 @@ pub struct Pages<C> {
     base: Url,
     next: Option<ODataId>,
     seen: HashSet<Url>,
+    collection_type: Option<String>,
     limit: usize,
     page: PhantomData<fn() -> C>,
 }
@@ -104,6 +115,7 @@ impl<C: CollectionPage> Pages<C> {
             base: endpoint,
             next: Some(first),
             seen: HashSet::new(),
+            collection_type: None,
             limit: 1000,
             page: PhantomData,
         }
@@ -119,8 +131,7 @@ impl<C: CollectionPage> Pages<C> {
     /// Fetch the next page through the supplied BMC.
     ///
     /// # Errors
-    /// Returns a [`PageError`] on an invalid link, cycle, exhausted budget
-    /// or failed BMC read.
+    /// See [`Self::next_with`] for link, page and fetch errors.
     pub async fn next<B: Bmc>(&mut self, bmc: &B) -> Result<Option<Arc<C>>, PageError<B::Error>>
     where
         C: DeserializeOwned + 'static,
@@ -135,8 +146,8 @@ impl<C: CollectionPage> Pages<C> {
     /// following call so a bad continuation cannot discard a valid page.
     ///
     /// # Errors
-    /// Returns a [`PageError`] on an invalid link, cycle, exhausted budget
-    /// or failed operation. The reported member count never stops traversal.
+    /// Fails on an invalid or repeated link, a page limit violation, a change
+    /// in `@odata.type`, or a failed fetch. The member count is advisory.
     pub async fn next_with<P, E, F>(
         &mut self,
         fetch: impl FnOnce(ODataId) -> F,
@@ -148,17 +159,19 @@ impl<C: CollectionPage> Pages<C> {
         let Some(link) = &self.next else {
             return Ok(None);
         };
-        let url = match self.resolve(link) {
-            Ok(url) => url,
-            Err(err) => {
-                self.next = None;
-                return Err(err);
-            }
-        };
+        let url = self.resolve(link).inspect_err(|_| self.next = None)?;
+        // Commit the cursor only after the await so cancellation can retry this page.
         let result = fetch(ODataId::from(url[Position::BeforePath..].to_owned())).await;
         self.next = None;
         let page = result.map_err(PageError::Fetch)?;
-        self.next = page.borrow().next_link().cloned();
+        let current = page.borrow();
+        let expected = self
+            .collection_type
+            .get_or_insert_with(|| current.odata_type().to_owned());
+        if expected != current.odata_type() {
+            return Err(PageError::TypeMismatch);
+        }
+        self.next = current.next_link().cloned();
         self.seen.insert(url.clone());
         self.base = url;
         Ok(Some(page))

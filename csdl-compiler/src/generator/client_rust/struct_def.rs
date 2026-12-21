@@ -877,6 +877,7 @@ impl<'a> StructDef<'a> {
             tokens.extend(quote! {
                 impl nv_redfish_core::CollectionPage for #name {
                     type Member = #member;
+                    fn odata_type(&self) -> &str { &self.odata_type }
                     fn members(&self) -> &[NavProperty<Self::Member>] { &self.members }
                     fn next_link(&self) -> Option<&ODataId> { self.members_next_link.as_ref() }
                     fn member_count(&self) -> Option<u64> { self.members_count }
