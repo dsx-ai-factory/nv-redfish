@@ -15,7 +15,7 @@
 
 //! Borrow schema fields through inheritance for every generated model shape.
 
-use crate::compiler::odata::MustHaveType;
+use crate::compiler::odata::{IsResourceCollection, MustHaveType};
 use crate::compiler::{Action, Compiled, NavProperty, OData, Properties, Property, QualifiedName};
 use crate::edmx::PropertyName;
 use crate::odata::annotations::AdditionalProperties;
@@ -28,7 +28,7 @@ pub struct InheritedProperties<'a> {
     pub properties: Vec<&'a Properties<'a>>,
     pub actions: Vec<&'a Action<'a>>,
     /// The entity or one of its ancestors is Resource.ResourceCollection.
-    pub is_resource_collection: bool,
+    pub is_resource_collection: IsResourceCollection,
     pub must_have_type: MustHaveType,
     pub additional_properties: Option<AdditionalProperties>,
     pub dynamic_properties: Option<DynamicProperties<'a>>,
@@ -42,7 +42,7 @@ impl<'a> InheritedProperties<'a> {
         let mut result = Self {
             properties: Vec::new(),
             actions: Vec::new(),
-            is_resource_collection: false,
+            is_resource_collection: IsResourceCollection::new(false),
             must_have_type: MustHaveType::new(false),
             additional_properties: None,
             dynamic_properties: None,
@@ -59,11 +59,6 @@ impl<'a> InheritedProperties<'a> {
                         t.redfish.dynamic_properties,
                     )
                 } else if let Some(t) = compiled.entity_types.get(&name) {
-                    result.is_resource_collection |= name.name.inner() == "ResourceCollection"
-                        && name
-                            .namespace
-                            .get_id(0)
-                            .is_some_and(|id| id.inner() == "Resource");
                     (t.base, &t.properties, &t.odata, None)
                 } else {
                     break;
@@ -81,6 +76,9 @@ impl<'a> InheritedProperties<'a> {
                     .into_iter()
                     .flat_map(|a| a.values()),
             );
+            if odata.is_resource_collection.into_inner() {
+                result.is_resource_collection = odata.is_resource_collection;
+            }
             if odata.must_have_type.into_inner() {
                 result.must_have_type = odata.must_have_type;
             }
