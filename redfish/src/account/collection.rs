@@ -105,6 +105,8 @@ impl<B: Bmc> CollectionWithPatch<ManagerAccountCollection, ManagerAccount, B>
             odata_id: base.odata_id,
             odata_etag: base.odata_etag,
             odata_type: base.odata_type,
+            members_next_link: base.members_next_link,
+            members_count: base.members_count,
             settings_annotations: base.settings_annotations,
             description: base.description,
             name: base.name,

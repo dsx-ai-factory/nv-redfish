@@ -71,6 +71,7 @@ pub struct StructDef<'a> {
     generate: Vec<GenerateType<'a>>,
     create_type: Option<QualifiedName<'a>>,
     need_redfish_settings: bool,
+    is_resource_collection: bool,
     dynamic_properties: Option<DynamicProperties<'a>>,
 }
 
@@ -273,6 +274,16 @@ impl<'a> StructDef<'a> {
                 pub odata_id: ODataId,
                 #[serde(rename = "@odata.etag", skip_serializing_if = "Option::is_none")]
                 pub odata_etag: Option<ODataETag>,
+            });
+        }
+        if self.is_resource_collection {
+            fields.extend(quote! {
+                /// Continuation URI supplied by the service for the next page of members.
+                #[serde(rename = "Members@odata.nextLink", default, skip_serializing_if = "Option::is_none")]
+                pub members_next_link: Option<ODataId>,
+                /// Reported total across pages. Use the continuation link to decide when to stop.
+                #[serde(rename = "Members@odata.count", default, skip_serializing_if = "Option::is_none")]
+                pub members_count: Option<u64>,
             });
         }
         if self.odata.must_have_type.into_inner() {
@@ -997,6 +1008,7 @@ impl<'a> StructDefBuilder<'a> {
             generate: vec![GenerateType::Read],
             create_type: None,
             need_redfish_settings: false,
+            is_resource_collection: false,
             dynamic_properties: None,
         })
     }
@@ -1004,6 +1016,7 @@ impl<'a> StructDefBuilder<'a> {
     /// Include inherited fields directly in each generated model.
     #[must_use]
     pub fn with_inherited_properties(mut self, inherited: InheritedProperties<'a>) -> Self {
+        self.0.is_resource_collection = inherited.is_resource_collection;
         self.0.properties = inherited.properties;
         self.0.actions = inherited.actions;
         self.0.odata.must_have_type = inherited.must_have_type;
