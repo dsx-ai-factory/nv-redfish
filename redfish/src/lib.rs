@@ -85,6 +85,9 @@
 #![deny(missing_docs)]
 #![allow(clippy::doc_markdown)]
 
+#[cfg(feature = "pagination")]
+pub mod pagination;
+
 /// Errors defined by the crate.
 pub mod error;
 

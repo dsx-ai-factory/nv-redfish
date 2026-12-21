@@ -164,6 +164,21 @@ pub trait EntityTypeRef: Send + Sync + Sized {
     }
 }
 
+/// One typed Redfish collection response. Reading its members never performs I/O.
+pub trait CollectionPage: EntityTypeRef {
+    /// Entity addressed by each member link.
+    type Member: EntityTypeRef;
+
+    /// Members in the order supplied on this page.
+    fn members(&self) -> &[NavProperty<Self::Member>];
+
+    /// Continuation URI as returned by the service.
+    fn next_link(&self) -> Option<&ODataId>;
+
+    /// Reported total across all pages, which may be absent or inaccurate.
+    fn member_count(&self) -> Option<u64>;
+}
+
 /// Defines entity types that support `$expand` via query parameters.
 pub trait Expandable: EntityTypeRef + for<'de> Deserialize<'de> + 'static {
     /// Expand the entity according to the provided query.
