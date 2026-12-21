@@ -147,6 +147,9 @@ fn merge_odata<'a>(odata: &mut OData<'a>, parent_odata: OData<'a>) {
     if !odata.must_have_type.inner() {
         odata.must_have_type = parent_odata.must_have_type;
     }
+    if parent_odata.is_resource_collection.into_inner() {
+        odata.is_resource_collection = parent_odata.is_resource_collection;
+    }
     if odata.additional_properties.is_none() {
         odata.additional_properties = parent_odata.additional_properties;
     }

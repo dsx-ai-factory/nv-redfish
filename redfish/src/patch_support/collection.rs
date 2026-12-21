@@ -84,6 +84,8 @@ impl Collection {
             // Settings annotations are not supported for patched collections.
             settings_annotations: SettingsAnnotations::default(),
             odata_type: self.base.odata_type.clone(),
+            members_next_link: self.base.members_next_link.clone(),
+            members_count: self.base.members_count,
             description: self.base.description.clone(),
             name: self.base.name.clone(),
             oem: self.base.oem.as_ref().map(|oem| Oem {
@@ -123,3 +125,29 @@ impl EntityTypeRef for Collection {
 }
 
 impl Expandable for Collection {}
+
+#[cfg(test)]
+mod tests {
+    use super::Collection;
+    use nv_redfish_core::ODataId;
+    use serde_json::json;
+
+    #[test]
+    fn rebuilding_a_patched_collection_keeps_pagination() {
+        let page: Collection = serde_json::from_value(json!({
+            "@odata.id": "/systems",
+            "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
+            "Name": "Systems",
+            "Members": null,
+            "Members@odata.count": 5,
+            "Members@odata.nextLink": "?$skip=2"
+        }))
+        .expect("patched collection");
+        let base = page.base();
+        assert_eq!(base.members_count, Some(5));
+        assert_eq!(
+            base.members_next_link,
+            Some(ODataId::from("?$skip=2".to_owned()))
+        );
+    }
+}

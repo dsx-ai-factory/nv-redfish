@@ -43,6 +43,15 @@ pub type MustHaveType = TaggedType<bool, MustHaveTypeTag>;
 #[capability(inner_access)]
 pub enum MustHaveTypeTag {}
 
+/// Whether the entity is a Redfish resource collection.
+pub type IsResourceCollection = TaggedType<bool, IsResourceCollectionTag>;
+#[doc(hidden)]
+#[derive(tagged_types::Tag)]
+#[implement(Clone, Copy)]
+#[transparent(Debug)]
+#[capability(inner_access)]
+pub enum IsResourceCollectionTag {}
+
 /// `OData` attributes attached to compiled entities.
 #[derive(Debug, Clone, Copy)]
 pub struct OData<'a> {
@@ -50,6 +59,8 @@ pub struct OData<'a> {
     pub must_have_id: MustHaveId,
     /// Whether `@odata.type` must be present.
     pub must_have_type: MustHaveType,
+    /// Collection identity inherited from the schema's resource collection base.
+    pub is_resource_collection: IsResourceCollection,
     /// Short description.
     pub description: Option<DescriptionRef<'a>>,
     /// Long description.
@@ -74,6 +85,7 @@ impl<'a> OData<'a> {
         Self {
             must_have_id,
             must_have_type: MustHaveType::new(false),
+            is_resource_collection: IsResourceCollection::new(false),
             description: src.odata_description(),
             long_description: src.odata_long_description(),
             permissions: src.odata_permissions(),
@@ -91,6 +103,7 @@ impl<'a> OData<'a> {
         self.description.is_none()
             && self.long_description.is_none()
             && self.permissions.is_none()
+            && !*self.is_resource_collection.inner()
             && !self.is_url
             && self.insertable.is_none()
             && self.updatable.is_none()

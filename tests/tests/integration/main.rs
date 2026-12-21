@@ -23,6 +23,7 @@ mod chassis;
 mod chassis_oem_delta_power_supply;
 mod chassis_oem_liteon_power_supply;
 mod chassis_oem_nvidia;
+mod collection_pagination;
 mod compat;
 mod compat_http;
 mod component_integrity;

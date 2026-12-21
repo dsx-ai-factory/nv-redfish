@@ -21,6 +21,17 @@ The compiler provides:
 - Root selection and filters for navigation targets, OEM actions, and rigid arrays.
 - A library for build scripts and a CLI for client code generation.
 
+## Collection response annotations
+
+Generated client models derived from `Resource.ResourceCollection` retain
+`Members@odata.nextLink` as `members_next_link: Option<ODataId>` and
+`Members@odata.count` as `members_count: Option<u64>`. These describe a single
+response. The reported count can differ from the length of the current page.
+Reading the fields never makes another request.
+
+When constructing collection models with Rust struct literals, initialize
+both fields to `None` if the annotations are absent.
+
 ## Generate client models in a build script
 
 Add the compiler as a build dependency. Generated client code uses

@@ -534,7 +534,7 @@ impl SchemaBundle {
         let compiled = stack
             .done()
             .mark_odata_type(resource_name)
-            .mark_odata_type(collection_name);
+            .mark_resource_collection(collection_name);
         if compiled.actions.is_empty() {
             return Ok(compiled);
         }
@@ -729,6 +729,40 @@ mod test {
     fn has_complex_type(compiled: &Compiled<'_>, name: &str) -> bool {
         let qname: QualifiedTypeName = name.parse().expect("a qualified type name");
         compiled.complex_types.contains_key(&(&qname).into())
+    }
+
+    #[test]
+    fn collection_identity_survives_inheritance_pruning() {
+        use crate::generator::client_rust::inherited_properties::InheritedProperties;
+        use crate::optimizer::{optimize, Config as OptimizerConfig};
+
+        let bundle = scaffolded(
+            r#"<Schema Namespace="Sample">
+                 <EntityType Name="Inventory" BaseType="Resource.ResourceCollection">
+                   <Property Name="Name" Type="Edm.String"/>
+                 </EntityType>
+               </Schema>
+               <Schema Namespace="Resource.Other">
+                 <EntityType Name="ResourceCollection">
+                   <Property Name="Name" Type="Edm.String"/>
+                 </EntityType>
+               </Schema>"#,
+        );
+        let compiled = bundle.compile_all(Config::default()).expect("valid schema");
+        let inventory: QualifiedTypeName = "Sample.Inventory".parse().expect("qualified name");
+        let unrelated: QualifiedTypeName = "Resource.Other.ResourceCollection"
+            .parse()
+            .expect("qualified name");
+        let inherited = InheritedProperties::new(&compiled, (&inventory).into());
+        assert!(inherited.is_resource_collection.into_inner());
+        let other = InheritedProperties::new(&compiled, (&unrelated).into());
+        assert!(!other.is_resource_collection.into_inner());
+
+        // With a single child the optimizer folds the base into Inventory.
+        let optimized = optimize(compiled, &OptimizerConfig::default());
+        let entity = &optimized.entity_types[&(&inventory).into()];
+        assert!(entity.base.is_none());
+        assert!(entity.odata.is_resource_collection.into_inner());
     }
 
     #[test]

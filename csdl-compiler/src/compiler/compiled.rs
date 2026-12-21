@@ -36,6 +36,7 @@
 //!   straightforward for generators to consume.
 
 use crate::compiler::annotations::Annotations;
+use crate::compiler::odata::IsResourceCollection;
 use crate::compiler::Action;
 use crate::compiler::ComplexType;
 use crate::compiler::EntityType;
@@ -210,6 +211,16 @@ impl<'a> Compiled<'a> {
     pub fn mark_odata_type(mut self, qtype: QualifiedName<'a>) -> Self {
         if let Some(et) = self.entity_types.get_mut(&qtype) {
             et.odata.must_have_type = MustHaveType::new(true);
+        }
+        self
+    }
+
+    /// Mark the canonical Redfish collection base before optimizing inheritance.
+    #[must_use]
+    pub(super) fn mark_resource_collection(mut self, qtype: QualifiedName<'a>) -> Self {
+        if let Some(et) = self.entity_types.get_mut(&qtype) {
+            et.odata.must_have_type = MustHaveType::new(true);
+            et.odata.is_resource_collection = IsResourceCollection::new(true);
         }
         self
     }
