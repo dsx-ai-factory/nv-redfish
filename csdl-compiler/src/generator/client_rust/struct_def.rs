@@ -278,10 +278,10 @@ impl<'a> StructDef<'a> {
         if self.odata.is_resource_collection.into_inner() {
             fields.extend(quote! {
                 /// Continuation URI supplied by the service for the next page of members.
-                #[serde(rename = "Members@odata.nextLink", default, skip_serializing_if = "Option::is_none")]
+                #[serde(rename = "Members@odata.nextLink", skip_serializing_if = "Option::is_none")]
                 pub members_next_link: Option<ODataId>,
                 /// Reported total across pages. Use the continuation link to decide when to stop.
-                #[serde(rename = "Members@odata.count", default, skip_serializing_if = "Option::is_none")]
+                #[serde(rename = "Members@odata.count", skip_serializing_if = "Option::is_none")]
                 pub members_count: Option<u64>,
             });
         }

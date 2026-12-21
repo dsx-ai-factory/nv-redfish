@@ -534,7 +534,6 @@ impl SchemaBundle {
         let compiled = stack
             .done()
             .mark_odata_type(resource_name)
-            .mark_odata_type(collection_name)
             .mark_resource_collection(collection_name);
         if compiled.actions.is_empty() {
             return Ok(compiled);

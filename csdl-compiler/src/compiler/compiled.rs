@@ -217,8 +217,9 @@ impl<'a> Compiled<'a> {
 
     /// Mark the canonical Redfish collection base before optimizing inheritance.
     #[must_use]
-    pub fn mark_resource_collection(mut self, qtype: QualifiedName<'a>) -> Self {
+    pub(super) fn mark_resource_collection(mut self, qtype: QualifiedName<'a>) -> Self {
         if let Some(et) = self.entity_types.get_mut(&qtype) {
+            et.odata.must_have_type = MustHaveType::new(true);
             et.odata.is_resource_collection = IsResourceCollection::new(true);
         }
         self

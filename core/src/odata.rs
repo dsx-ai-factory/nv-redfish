@@ -22,7 +22,7 @@
 //! Notes
 //! - These types are intentionally semantic‑unaware; they do not validate content.
 //! - [`ODataId::service_root()`] returns the conventional Redfish service root path.
-//! - Formatting/Display returns the raw underlying string.
+//! - Display returns the raw string. Debug omits query strings on identifiers.
 //!
 //! Example
 //! ```rust
@@ -37,6 +37,7 @@
 //! - DMTF Redfish Specification DSP0266 — `https://www.dmtf.org/standards/redfish`
 //!
 
+use core::fmt;
 use core::fmt::Display;
 use core::fmt::Formatter;
 use core::fmt::Result as FmtResult;
@@ -44,9 +45,21 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Type for `@odata.id` identifier.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct ODataId(String);
+
+// Continuation queries can carry opaque tokens. Preserve the wire value for
+// requests and serialization while keeping it out of derived model diagnostics.
+impl fmt::Debug for ODataId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        let path = self
+            .0
+            .split_once('?')
+            .map_or(self.0.as_str(), |(path, _)| path);
+        f.debug_tuple("ODataId").field(&path).finish()
+    }
+}
 
 impl ODataId {
     /// Redfish service root id.

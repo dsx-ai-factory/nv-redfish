@@ -16,7 +16,6 @@
 
 use nv_redfish::schema::computer_system_collection::ComputerSystemCollection;
 use nv_redfish::schema::memory_collection::MemoryCollection;
-use nv_redfish_core::ODataId;
 use serde_json::json;
 
 #[test]
@@ -31,9 +30,10 @@ fn reads_collection_annotations_without_changing_the_member_list() {
         "Members@odata.count": 12
     }))
     .expect("valid page");
+    assert!(!format!("{page:?}").contains("a%2Bb"));
+    assert_eq!(page.members_next_link.as_ref().unwrap().to_string(), next);
     assert_eq!(page.members.len(), 1);
     assert_eq!(page.members_count, Some(12));
-    assert_eq!(page.members_next_link, Some(ODataId::from(next.to_owned())));
 }
 
 #[test]
