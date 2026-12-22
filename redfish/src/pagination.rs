@@ -23,12 +23,11 @@
 //! use nv_redfish::core::{Bmc, CollectionPage, ODataId};
 //! use nv_redfish::pagination::{PageError, Pages};
 //! use serde::de::DeserializeOwned;
-//! use url::Url;
 //!
 //! async fn read<B: Bmc, C: CollectionPage + DeserializeOwned + 'static>(
-//!     bmc: &B, endpoint: Url, first: ODataId,
+//!     bmc: &B, first: ODataId,
 //! ) -> Result<(), PageError<B::Error>> {
-//!     let mut pages = Pages::<C>::new(endpoint, first);
+//!     let mut pages = Pages::<C>::new(first);
 //!     while let Some(page) = pages.next(bmc).await? {
 //!         for member in page.members() {
 //!             // Schedule a member read here if needed.
@@ -48,7 +47,7 @@ use std::fmt;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use url::{Position, Url};
+use url::{ParseError, Position, Url};
 
 /// Failure while resolving or fetching a collection page.
 #[derive(PartialEq, Eq)]
@@ -98,27 +97,57 @@ impl<E: Error + 'static> Error for PageError<E> {
 /// Exhaustion and errors are terminal. Dropping an unfinished read leaves
 /// the cursor at the same page.
 pub struct Pages<C> {
-    base: Url,
+    endpoint: Option<Url>,
+    previous: Option<ODataId>,
     next: Option<ODataId>,
-    seen: HashSet<Url>,
+    seen: HashSet<ODataId>,
     collection_type: Option<String>,
     limit: usize,
     page: PhantomData<fn() -> C>,
 }
 
 impl<C: CollectionPage> Pages<C> {
-    /// Start at `first`, resolving relative links against the BMC endpoint
-    /// and then against each requested page. No I/O occurs until the first read.
+    /// Start at a collection path. Relative continuations resolve against the
+    /// previous request. Absolute URLs require [`Self::with_endpoint`].
+    /// No I/O occurs until the first read.
     #[must_use]
-    pub fn new(endpoint: Url, first: ODataId) -> Self {
+    pub fn new(first: ODataId) -> Self {
+        Self::start(first, None)
+    }
+
+    /// Continue after an existing page, for example one obtained with `$expand`.
+    /// Pass the URI used to request it, including the query. The response's
+    /// `@odata.id` can identify the collection as a whole.
+    ///
+    /// The supplied page counts toward the limit and cycle detection. The
+    /// next read follows its continuation or returns `None` for a final page.
+    #[must_use]
+    pub fn from_page(requested: ODataId, page: &C) -> Self {
+        Self::start(requested, Some(page))
+    }
+
+    fn start(requested: ODataId, page: Option<&C>) -> Self {
+        let (previous, next) = match page {
+            Some(page) => (Some(requested), page.next_link().cloned()),
+            None => (None, Some(requested)),
+        };
         Self {
-            base: endpoint,
-            next: Some(first),
+            endpoint: None,
+            previous,
+            next,
             seen: HashSet::new(),
-            collection_type: None,
+            collection_type: page.map(|p| p.odata_type().to_owned()),
             limit: 1000,
             page: PhantomData,
         }
+    }
+
+    /// Allow absolute links matching the scheme, host and port of this BMC.
+    /// The fetcher still receives only the path and query.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: Url) -> Self {
+        self.endpoint = Some(endpoint);
+        self
     }
 
     /// Set the maximum number of page reads (default 1000).
@@ -156,12 +185,11 @@ impl<C: CollectionPage> Pages<C> {
         P: Borrow<C>,
         F: Future<Output = Result<P, E>>,
     {
-        let Some(link) = &self.next else {
+        let Some(id) = self.request_id().inspect_err(|_| self.next = None)? else {
             return Ok(None);
         };
-        let url = self.resolve(link).inspect_err(|_| self.next = None)?;
         // Commit the cursor only after the await so cancellation can retry this page.
-        let result = fetch(ODataId::from(url[Position::BeforePath..].to_owned())).await;
+        let result = fetch(id.clone()).await;
         self.next = None;
         let page = result.map_err(PageError::Fetch)?;
         let current = page.borrow();
@@ -172,33 +200,61 @@ impl<C: CollectionPage> Pages<C> {
             return Err(PageError::TypeMismatch);
         }
         self.next = current.next_link().cloned();
-        self.seen.insert(url.clone());
-        self.base = url;
+        self.previous = Some(id);
         Ok(Some(page))
     }
 
-    fn resolve<E>(&self, link: &ODataId) -> Result<Url, PageError<E>> {
+    fn request_id<E>(&mut self) -> Result<Option<ODataId>, PageError<E>> {
+        let Some(link) = &self.next else {
+            return Ok(None);
+        };
+        // URL joining needs a base. Without a configured origin we accept
+        // only relative references and never send the placeholder authority.
+        let mut base = match &self.endpoint {
+            Some(endpoint) => endpoint.clone(),
+            None => Url::parse("https://redfish.invalid/").map_err(|_| PageError::InvalidLink)?,
+        };
+        if let Some(previous) = &self.previous {
+            base = self.resolve(&base, previous)?;
+            // Record the previous page here so a supplied first page and a
+            // fetched page use the same normalization and cancellation rules.
+            self.seen
+                .insert(ODataId::from(base[Position::BeforePath..].to_owned()));
+        }
         if self.seen.len() >= self.limit {
             return Err(PageError::Limit);
         }
+        let url = self.resolve(&base, link)?;
+        let id = ODataId::from(url[Position::BeforePath..].to_owned());
+        if self.seen.contains(&id) {
+            return Err(PageError::Cycle);
+        }
+        Ok(Some(id))
+    }
+
+    fn resolve<E>(&self, base: &Url, link: &ODataId) -> Result<Url, PageError<E>> {
         let link = link.to_string();
-        if link.trim().is_empty()
+        if self.endpoint.is_none()
+            && (link.starts_with("//")
+                || !matches!(Url::parse(&link), Err(ParseError::RelativeUrlWithoutBase)))
+        {
+            return Err(PageError::InvalidLink);
+        }
+        if link.is_empty()
+            || link.trim() != link
             || link.contains(['\\', '#'])
             || link.chars().any(char::is_control)
         {
             return Err(PageError::InvalidLink);
         }
-        let url = self.base.join(&link).map_err(|_| PageError::InvalidLink)?;
+        let url = base.join(&link).map_err(|_| PageError::InvalidLink)?;
         if !matches!(url.scheme(), "http" | "https")
-            || url.origin() != self.base.origin()
+            || url.origin() != base.origin()
             || !url.username().is_empty()
             || url.password().is_some()
             || url.path().starts_with("//")
         {
             return Err(PageError::InvalidLink);
-        }
-        if self.seen.contains(&url) {
-            return Err(PageError::Cycle);
         }
         Ok(url)
     }

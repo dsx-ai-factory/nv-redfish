@@ -63,10 +63,7 @@ fn distinguishes_missing_count_from_zero() {
 }
 
 fn pages() -> Pages<MemoryCollection> {
-    Pages::new(
-        Url::parse("https://bmc.example").unwrap(),
-        ODataId::from("/systems/1/memory".to_owned()),
-    )
+    Pages::new(ODataId::from("/systems/1/memory".to_owned()))
 }
 
 fn document(members: Vec<Value>, next: Option<&str>) -> Value {
@@ -118,8 +115,66 @@ async fn follows_the_requested_uri_one_page_at_a_time() {
 }
 
 #[tokio::test]
+async fn continues_from_the_requested_page_without_refetching_it() {
+    let bmc = Bmc::default();
+    let requested = ODataId::from("/alias/memory?$expand=.".to_owned());
+    let first = page(Some("?cursor=2"));
+    let mut pages = Pages::from_page(requested.clone(), &first).with_limit(3);
+    let cancelled = pages.next_with(|_| pending::<Result<MemoryCollection, ()>>());
+    assert!(cancelled.now_or_never().is_none());
+    bmc.expect(Expect::get(
+        "/alias/memory?cursor=2",
+        document(vec![], Some("?$expand=.")),
+    ));
+    assert!(pages.next(&bmc).await.unwrap().is_some());
+    assert!(matches!(pages.next(&bmc).await, Err(PageError::Cycle)));
+    assert!(pages.next(&bmc).await.unwrap().is_none());
+
+    let mut limited = Pages::from_page(requested.clone(), &first).with_limit(1);
+    assert!(matches!(limited.next(&bmc).await, Err(PageError::Limit)));
+    let mut done = Pages::from_page(requested, &page(None));
+    assert!(done.next(&bmc).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn resumed_pages_keep_the_first_type_and_origin() {
+    let mut pages = Pages::from_page(
+        ODataId::from("https://bmc.example/alias/memory".to_owned()),
+        &page(Some("https://bmc.example/alias/memory?cursor=2")),
+    )
+    .with_endpoint(Url::parse("https://bmc.example").unwrap());
+    let result = pages
+        .next_with(|id| {
+            assert_eq!(id.to_string(), "/alias/memory?cursor=2");
+            let mut other = page(None);
+            other.odata_type = "#ProcessorCollection.ProcessorCollection".to_owned();
+            ready(Ok::<_, ()>(other))
+        })
+        .await;
+    assert!(matches!(result, Err(PageError::TypeMismatch)));
+}
+
+#[tokio::test]
+async fn without_an_endpoint_only_relative_references_are_accepted() {
+    for link in [
+        "https://bmc.example/memory",
+        "https://redfish.invalid/memory",
+        "//redfish.invalid/memory",
+        "https:memory",
+        " //bmc.example/memory",
+    ] {
+        let mut pages = Pages::from_page(ODataId::from("/memory".to_owned()), &page(Some(link)));
+        assert!(matches!(
+            pages.next(&Bmc::default()).await,
+            Err(PageError::InvalidLink)
+        ));
+        assert!(pages.next(&Bmc::default()).await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_custom_fetcher_keeps_previous_results_on_failure() {
-    let mut pages = pages();
+    let mut pages = pages().with_endpoint(Url::parse("https://bmc.example").unwrap());
     let first = pages
         .next_with(|id| {
             assert_eq!(id.to_string(), "/systems/1/memory");
@@ -160,7 +215,9 @@ async fn checks_continuations_before_calling_the_fetcher() {
         ("/page\\bad", 2, PageError::InvalidLink),
         ("/page\n", 2, PageError::InvalidLink),
     ] {
-        let mut pages = pages().with_limit(limit);
+        let mut pages = pages()
+            .with_endpoint(Url::parse("https://bmc.example").unwrap())
+            .with_limit(limit);
         let first = pages
             .next_with(|_| ready(Ok::<_, ()>(page(Some(next)))))
             .await
@@ -221,7 +278,8 @@ async fn http_preserves_opaque_queries_and_rejects_a_different_collection() {
             .await;
     }
 
-    let mut pages = Pages::<MemoryCollection>::new(endpoint, ODataId::from(uri.to_owned()));
+    let mut pages =
+        Pages::<MemoryCollection>::new(ODataId::from(uri.to_owned())).with_endpoint(endpoint);
     assert!(pages.next(&bmc).await.unwrap().is_some());
     assert!(matches!(
         pages.next(&bmc).await,
