@@ -38,6 +38,8 @@ use crate::chassis::ChassisLink;
 #[cfg(feature = "component-integrity")]
 use crate::component_integrity::ComponentIntegrityCollection;
 #[cfg(feature = "computer-systems")]
+use crate::computer_system::get_system_collection;
+#[cfg(feature = "computer-systems")]
 use crate::computer_system::ComputerSystemLink;
 #[cfg(feature = "computer-systems")]
 use crate::computer_system::SystemCollection;
@@ -282,18 +284,38 @@ impl<B: Bmc> ServiceRoot<B> {
 
     /// Get computer system links
     ///
-    /// Reads the system collection without `$expand`, so no member
-    /// record is read. Returns `Ok(None)` when the BMC does not expose
-    /// Systems.
+    /// Reads the system collection without `$expand` and defers individual
+    /// system requests until the links are used. Descendant requests use the
+    /// service root's `$expand` settings. Returns `Ok(None)` when the BMC
+    /// does not expose Systems.
     ///
     /// # Errors
     ///
     /// Returns error if retrieving system collection data fails.
     #[cfg(feature = "computer-systems")]
     pub async fn system_links(&self) -> Result<Option<Vec<ComputerSystemLink<B>>>, Error<B>> {
-        SystemCollection::new(&self.bmc.clone().restrict_expand(), self)
-            .await
-            .map(|systems| systems.as_ref().map(SystemCollection::member_links))
+        let collection = if let Some(collection) = &self.root.systems {
+            get_system_collection(&self.bmc, collection).await?
+        } else if self.bmc.quirks.bug_missing_root_nav_properties() {
+            NavProperty::new_reference(format!("{}/Systems", self.root.odata_id).into())
+                .get(self.bmc.as_ref())
+                .await
+                .map_err(Error::from)?
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(
+            collection
+                .members
+                .iter()
+                .map(|member| {
+                    ComputerSystemLink::new(
+                        &self.bmc,
+                        NavProperty::new_reference(member.id().clone()),
+                    )
+                })
+                .collect(),
+        ))
     }
 
     /// Get fabric collection in BMC
