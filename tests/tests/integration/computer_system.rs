@@ -573,17 +573,20 @@ async fn ami_viking_missing_root_systems_nav_workaround() -> Result<(), Box<dyn 
     let ids = computer_system_ids();
     let computer_system = computer_system(&ids, json!({}));
     let service_root = expect_viking_service_root_without_systems(bmc.clone(), &ids).await?;
-    bmc.expect(Expect::get(
-        &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
-            "Id": resource_name(&ids.systems_id),
-            "Name": "Computer System Collection",
-            "Members": [computer_system]
-        }),
-    ));
+    let collection = json!({
+        ODATA_ID: &ids.systems_id,
+        ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
+        "Id": resource_name(&ids.systems_id),
+        "Name": "Computer System Collection",
+        "Members": [computer_system]
+    });
 
+    bmc.expect(Expect::get(&ids.systems_id, &collection));
+    let links = service_root.system_links().await?.unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].odata_id().to_string(), ids.system_id);
+
+    bmc.expect(Expect::get(&ids.systems_id, &collection));
     let systems = service_root.systems().await?.unwrap();
     let members = systems.members().await?;
     assert_eq!(members.len(), 1);
@@ -809,7 +812,7 @@ async fn null_collection_member_test() -> Result<(), Box<dyn StdError>> {
 }
 
 #[test]
-async fn system_links_read_systems_without_expand() -> Result<(), Box<dyn StdError>> {
+async fn system_links_preserve_child_expand() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     let ids = computer_system_ids();
     let service_root = expect_service_root(bmc.clone(), &ids, "NVIDIA").await?;
@@ -823,12 +826,29 @@ async fn system_links_read_systems_without_expand() -> Result<(), Box<dyn StdErr
         }),
     ));
     let links = service_root.system_links().await?.unwrap();
-    expect_second_system_broken(&bmc, &ids);
+    let boot_options_id = format!("{}/BootOptions", ids.system_id);
+    expect_second_system_broken(
+        &bmc,
+        &ids,
+        json!({ "Boot": { "BootOptions": { ODATA_ID: &boot_options_id } } }),
+    );
 
     assert_eq!(links.len(), 2);
     let system = links[0].upgrade::<ComputerSystem<Bmc>>().await?;
     assert_eq!(system.raw().id, "System-1");
     assert!(links[1].upgrade::<ComputerSystem<Bmc>>().await.is_err());
+
+    bmc.expect(Expect::expand(
+        &boot_options_id,
+        json!({
+            ODATA_ID: &boot_options_id,
+            ODATA_TYPE: BOOT_OPTION_COLLECTION_DATA_TYPE,
+            "Name": "Boot Options",
+            "Members": []
+        }),
+    ));
+    let boot_options = system.boot_options().await?.ok_or("boot options missing")?;
+    assert!(boot_options.members().await?.is_empty());
 
     Ok(())
 }
@@ -838,7 +858,7 @@ async fn system_members_fail_when_one_member_fails() -> Result<(), Box<dyn StdEr
     let bmc = Arc::new(Bmc::default());
     let ids = computer_system_ids();
     let systems = get_systems(bmc.clone(), &ids, "NVIDIA", system_references(&ids)).await?;
-    expect_second_system_broken(&bmc, &ids);
+    expect_second_system_broken(&bmc, &ids, json!({}));
 
     assert!(systems.members().await.is_err());
 
@@ -856,9 +876,12 @@ fn system_references(ids: &ComputerSystemIds) -> Vec<Value> {
     ]
 }
 
-fn expect_second_system_broken(bmc: &Bmc, ids: &ComputerSystemIds) {
+fn expect_second_system_broken(bmc: &Bmc, ids: &ComputerSystemIds, first_system: Value) {
     let second_id = second_system_id(ids);
-    bmc.expect(Expect::get(&ids.system_id, computer_system(ids, json!({}))));
+    bmc.expect(Expect::get(
+        &ids.system_id,
+        computer_system(ids, first_system),
+    ));
     bmc.expect(Expect::get(
         &second_id,
         computer_system(ids, json!({ ODATA_ID: &second_id, "Id": 2 })),
@@ -1067,21 +1090,27 @@ async fn viking_with_garbage_in_computer_systems() -> Result<(), Box<dyn StdErro
     let hgx_id = format!("{}/HGX_Baseboard_0", ids.systems_id);
     let garbage_id = format!("{}/HGX_Baseboard_0/LogServices/FDR", ids.systems_id);
 
-    bmc.expect(Expect::get(
-        &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: SYSTEM_COLLECTION_DATA_TYPE,
-            "Id": resource_name(&ids.systems_id),
-            "Name": "Systems Collection",
-            "Members": [
-                json!({ ODATA_ID: &dgx_id }),
-                json!({ ODATA_ID: &garbage_id }),
-                json!({ ODATA_ID: &hgx_id }),
-            ]
-        }),
-    ));
+    let collection = json!({
+        ODATA_ID: &ids.systems_id,
+        ODATA_TYPE: SYSTEM_COLLECTION_DATA_TYPE,
+        "Id": resource_name(&ids.systems_id),
+        "Name": "Systems Collection",
+        "Members": [
+            { ODATA_ID: &dgx_id },
+            { ODATA_ID: &garbage_id },
+            { ODATA_ID: &hgx_id },
+        ]
+    });
 
+    bmc.expect(Expect::get(&ids.systems_id, &collection));
+    let links = service_root.system_links().await?.unwrap();
+    let link_ids: Vec<_> = links
+        .iter()
+        .map(|link| link.odata_id().to_string())
+        .collect();
+    assert_eq!(link_ids, [dgx_id.clone(), hgx_id.clone()]);
+
+    bmc.expect(Expect::get(&ids.systems_id, &collection));
     let systems = service_root.systems().await?.unwrap();
     bmc.expect(Expect::get(
         &dgx_id,
