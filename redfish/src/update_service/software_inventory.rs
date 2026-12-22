@@ -13,8 +13,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::patch_support::CollectionWithPatch;
-use crate::schema::resource::ResourceCollection;
 use crate::schema::software_inventory::SoftwareInventory as SoftwareInventorySchema;
 use crate::schema::software_inventory_collection::SoftwareInventoryCollection as SoftwareInventoryCollectionSchema;
 use crate::Error;
@@ -104,34 +102,12 @@ pub struct SoftwareInventoryCollection<B: Bmc> {
     collection: Arc<SoftwareInventoryCollectionSchema>,
 }
 
-impl<B: Bmc> CollectionWithPatch<SoftwareInventoryCollectionSchema, SoftwareInventorySchema, B>
-    for SoftwareInventoryCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<SoftwareInventorySchema>>,
-    ) -> SoftwareInventoryCollectionSchema {
-        SoftwareInventoryCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
-    }
-}
-
 impl<B: Bmc> SoftwareInventoryCollection<B> {
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         collection_ref: &NavProperty<SoftwareInventoryCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = Self::expand_collection(bmc, collection_ref, None, None).await?;
+        let collection = bmc.expand_property(collection_ref).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,

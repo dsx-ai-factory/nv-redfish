@@ -17,8 +17,6 @@
 
 use crate::computer_system::Drive;
 use crate::entity_link::{EntityLink, FromLink};
-use crate::patch_support::CollectionWithPatch;
-use crate::schema::resource::ResourceCollection;
 use crate::schema::storage::Storage as StorageSchema;
 use crate::schema::storage::StorageController as EmbeddedStorageControllerSchema;
 use crate::schema::storage_collection::StorageCollection as StorageCollectionSchema;
@@ -343,7 +341,7 @@ impl<B: Bmc> StorageCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<StorageCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = Self::expand_collection(bmc, nav, None, None).await?;
+        let collection = bmc.expand_property(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -377,28 +375,5 @@ impl<B: Bmc> StorageCollection<B> {
             members.push(Storage::new(&self.bmc, m).await?);
         }
         Ok(members)
-    }
-}
-
-#[cfg(feature = "storages")]
-impl<B: Bmc> CollectionWithPatch<StorageCollectionSchema, StorageSchema, B>
-    for StorageCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<StorageSchema>>,
-    ) -> StorageCollectionSchema {
-        StorageCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
     }
 }

@@ -32,8 +32,8 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 /// Trait for collections whose members a quirk shapes before they are
-/// deserialized: members to leave out, `Members` sent as `null`, or the
-/// one repair decided per resource (`patch_fn`). Member documents are
+/// deserialized: members to leave out or the one repair decided per
+/// resource (`patch_fn`). Member documents are
 /// otherwise already repaired by the compatibility layer.
 ///
 /// Example of usage is in `ManagerCollection` implementation.
@@ -51,7 +51,7 @@ where
         patch_fn: Option<&ReadPatchFn>,
         filter_fn: Option<&FilterFn>,
     ) -> Result<Arc<T>, Error<B>> {
-        if patch_fn.is_some() || filter_fn.is_some() || bmc.quirks.bug_nullable_members() {
+        if patch_fn.is_some() || filter_fn.is_some() {
             // Patches are not free so we keep separate branch for
             // patched collections only having this cost on systems
             // that requires to pay the price.
@@ -72,8 +72,8 @@ where
 struct Collection {
     #[serde(flatten)]
     base: ResourceCollection,
-    #[serde(rename = "Members")]
-    members: Option<Vec<Payload>>,
+    #[serde(rename = "Members", default)]
+    members: Vec<Payload>,
 }
 
 impl Collection {
@@ -106,8 +106,6 @@ impl Collection {
         B: Bmc,
     {
         self.members
-            .as_deref()
-            .unwrap_or(&[])
             .iter()
             .filter(|v| filter_fn.is_none_or(|ff| v.filter(ff)))
             .map(|v| patch_fn.map_or_else(|| v.parse(), |fp| v.to_target(fp)))
@@ -135,19 +133,22 @@ mod tests {
     #[test]
     fn rebuilding_a_patched_collection_keeps_pagination() {
         let page: Collection = serde_json::from_value(json!({
-            "@odata.id": "/systems",
+            "@odata.id": "/redfish/v1/Systems",
             "@odata.type": "#ComputerSystemCollection.ComputerSystemCollection",
             "Name": "Systems",
-            "Members": null,
+            "Members": [
+                { "@odata.id": "/redfish/v1/Systems/1" },
+                { "@odata.id": "/redfish/v1/Systems/2" }
+            ],
             "Members@odata.count": 5,
-            "Members@odata.nextLink": "?$skip=2"
+            "Members@odata.nextLink": "/redfish/v1/Systems?$skip=2"
         }))
         .expect("patched collection");
         let base = page.base();
         assert_eq!(base.members_count, Some(5));
         assert_eq!(
             base.members_next_link,
-            Some(ODataId::from("?$skip=2".to_owned()))
+            Some(ODataId::from("/redfish/v1/Systems?$skip=2".to_owned()))
         );
     }
 }

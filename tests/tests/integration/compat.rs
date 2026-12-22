@@ -31,6 +31,7 @@ use futures_util::TryStreamExt as _;
 use nv_redfish::schema::manager_account::ManagerAccount;
 use nv_redfish::schema::software_inventory::SoftwareInventory;
 use nv_redfish::schema::software_inventory_collection::SoftwareInventoryCollection;
+use nv_redfish::schema::storage_collection::StorageCollection;
 use nv_redfish::ServiceRoot;
 use nv_redfish_core::Bmc;
 use nv_redfish_core::BmcError as _;
@@ -107,6 +108,32 @@ async fn a_raw_read_carries_the_platforms_repairs() -> Result<(), Box<dyn StdErr
     // is the layer's, not the schema type's.
     bmc.expect(Expect::get(BMC_FIRMWARE, undated_firmware()));
     assert!(bmc.get::<SoftwareInventory>(&firmware_id()).await.is_err());
+    Ok(())
+}
+
+#[test]
+async fn a_bluefield_collection_with_null_members_decodes_directly() -> Result<(), Box<dyn StdError>>
+{
+    let bmc = Arc::new(MockBmc::default());
+    let mut root = service_root("Nvidia");
+    root["Product"] = json!("BlueField-3 DPU");
+    bmc.expect(Expect::get(ROOT, root));
+    let compat = CompatBmc::classify(bmc.clone()).await?;
+
+    let storage = ODataId::from(format!("{ROOT}/Systems/Bluefield/Storage"));
+    bmc.expect(Expect::get(
+        &storage,
+        json!({
+            ODATA_ID: &storage,
+            ODATA_TYPE: "#StorageCollection.StorageCollection",
+            "Name": "Storage Collection",
+            "Members": null,
+            "Members@odata.count": 0,
+        }),
+    ));
+    let collection = compat.get::<StorageCollection>(&storage).await?;
+    assert!(collection.members.is_empty());
+    assert_eq!(collection.members_count, Some(0));
     Ok(())
 }
 

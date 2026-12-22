@@ -16,8 +16,7 @@
 //! Sometimes Redfish implementations do not perfectly match the CSDL
 //! specification. What a document says is repaired by `nv-redfish-quirks`
 //! on every read through [`NvBmc`](crate::NvBmc), event streams included;
-//! this module keeps the quirks that change how a collection is read —
-//! members to leave out, `Members` sent as `null` — and the one repair
+//! this module keeps the collection member filters and the one repair
 //! decided per resource.
 
 /// Redfish collection related patches.

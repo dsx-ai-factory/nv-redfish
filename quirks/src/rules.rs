@@ -15,9 +15,9 @@
 
 //! The repair table: the document quirks as rewrites, applied by
 //! [`CompatBmc`](crate::CompatBmc) to every document it reads. The crate
-//! documentation names the two the `nv-redfish` wrappers apply instead.
+//! documentation describes the context-dependent repair in `nv-redfish`.
 //!
-//! A rule names the type it applies to as a
+//! A rule names each type it applies to as a
 //! [`Match::Type`](crate::Match::Type) does — `Chassis` for
 //! `#Chassis.v1_22_0.Chassis` in any version, and not for another type of
 //! the schema, such as `#Chassis.v1_22_0.Links` — the quirk that enables it
@@ -40,9 +40,8 @@ use crate::BmcQuirks;
 
 /// One document repair.
 struct Rule {
-    /// The type the rule applies to, named as [`TypeName::is_named`] reads
-    /// it.
-    resource_type: &'static str,
+    /// The types the rule applies to, matched by [`TypeName::is_named`].
+    resource_types: &'static [&'static str],
     /// The quirk that enables it on the classified platform.
     enabled: fn(&BmcQuirks) -> bool,
     fix: fn(Value) -> Value,
@@ -50,115 +49,129 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
-        resource_type: "UpdateService",
+        resource_types: &[
+            "BootOptionCollection",
+            "ChassisCollection",
+            "ComputerSystemCollection",
+            "ManagerAccountCollection",
+            "ManagerCollection",
+            "PowerSupplyCollection",
+            "SoftwareInventoryCollection",
+            "StorageCollection",
+        ],
+        enabled: BmcQuirks::bug_nullable_members,
+        fix: fixes::normalize_null_collection_members,
+    },
+    Rule {
+        resource_types: &["UpdateService"],
         enabled: BmcQuirks::bug_missing_update_service_name_field,
         fix: fixes::add_default_update_service_name,
     },
     Rule {
-        resource_type: "UpdateService",
+        resource_types: &["UpdateService"],
         enabled: BmcQuirks::bug_unadvertised_multipart_http_push_uri,
         fix: fixes::advertise_multipart_http_push_uri,
     },
     Rule {
-        resource_type: "SoftwareInventory",
+        resource_types: &["SoftwareInventory"],
         enabled: BmcQuirks::fw_inventory_wrong_release_date,
         fix: fixes::remove_wrong_release_date,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_invalid_contained_by_fields,
         fix: fixes::remove_invalid_contained_by_fields,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_annotated_chassis_certificates_link,
         fix: fixes::certificates_as_reference,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_missing_chassis_type_field,
         fix: fixes::add_default_chassis_type,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_missing_chassis_name_field,
         fix: fixes::add_default_chassis_name,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_unadvertised_nvidia_chassis_reset,
         fix: fixes::advertise_bluefield_nvidia_chassis_reset,
     },
     Rule {
-        resource_type: "ComponentIntegrity",
+        resource_types: &["ComponentIntegrity"],
         enabled: BmcQuirks::bug_missing_component_integrity_target_uri_field,
         fix: fixes::add_default_component_integrity_target_uri,
     },
     Rule {
-        resource_type: "ComputerSystem",
+        resource_types: &["ComputerSystem"],
         enabled: BmcQuirks::computer_systems_wrong_last_reset_time,
         fix: fixes::remove_wrong_last_reset_time,
     },
     Rule {
-        resource_type: "ComputerSystem",
+        resource_types: &["ComputerSystem"],
         enabled: BmcQuirks::computer_systems_wrong_boot_progress_last_state_time,
         fix: fixes::remove_wrong_boot_progress_last_state_time,
     },
     Rule {
-        resource_type: "NetworkAdapter",
+        resource_types: &["NetworkAdapter"],
         enabled: BmcQuirks::bug_empty_network_adapter_controllers,
         fix: fixes::normalize_empty_network_adapter_controllers,
     },
     Rule {
-        resource_type: "PCIeDevice",
+        resource_types: &["PCIeDevice"],
         enabled: BmcQuirks::bug_empty_pcie_interface,
         fix: fixes::remove_empty_pcie_interface,
     },
     Rule {
-        resource_type: "ComputerSystem",
+        resource_types: &["ComputerSystem"],
         enabled: BmcQuirks::vera_rubin_composite_boot_order_entries,
         fix: fixes::normalize_vera_rubin_composite_boot_order,
     },
     Rule {
-        resource_type: "Chassis",
+        resource_types: &["Chassis"],
         enabled: BmcQuirks::bug_power_shelf_states,
         fix: fixes::normalize_power_shelf_states,
     },
     Rule {
-        resource_type: "Manager",
+        resource_types: &["Manager"],
         enabled: BmcQuirks::bug_power_shelf_states,
         fix: fixes::normalize_power_shelf_states,
     },
     Rule {
-        resource_type: "PowerSupply",
+        resource_types: &["PowerSupply"],
         enabled: BmcQuirks::bug_power_shelf_states,
         fix: fixes::normalize_power_shelf_states,
     },
     Rule {
-        resource_type: "ManagerAccount",
+        resource_types: &["ManagerAccount"],
         enabled: BmcQuirks::bug_no_account_type_in_accounts,
         fix: fixes::append_default_account_type,
     },
     Rule {
-        resource_type: "ManagerAccount",
+        resource_types: &["ManagerAccount"],
         enabled: BmcQuirks::bug_password_expiration_without_seconds,
         fix: fixes::add_password_expiration_seconds,
     },
     // Keyed on the AccountService rather than on the collections it
     // inlines: a complete collection read on its own is left alone.
     Rule {
-        resource_type: "AccountService",
+        resource_types: &["AccountService"],
         enabled: BmcQuirks::bug_incomplete_account_service_certificate_collection,
         fix: fixes::normalize_dpu_certificate_collection_stubs,
     },
     Rule {
-        resource_type: "Certificate",
+        resource_types: &["Certificate"],
         enabled: BmcQuirks::certificate_type_wrong_pem_chain_case,
         fix: fixes::normalize_pem_chain_type,
     },
     // The Viking labels the certificate itself a `CertificateCollection`.
     Rule {
-        resource_type: "CertificateCollection",
+        resource_types: &["CertificateCollection"],
         enabled: BmcQuirks::certificate_type_wrong_pem_chain_case,
         fix: fixes::normalize_pem_chain_type,
     },
@@ -194,7 +207,11 @@ impl Repair for Enabled {
         walk(document, &|object| {
             TypeName::of(object).map_or_else(Vec::new, |type_name| {
                 self.rules()
-                    .filter(|rule| type_name.is_named(rule.resource_type))
+                    .filter(|rule| {
+                        rule.resource_types
+                            .iter()
+                            .any(|name| type_name.is_named(name))
+                    })
                     .map(|rule| -> Fix<'static> { &rule.fix })
                     .collect()
             })
@@ -337,6 +354,35 @@ mod tests {
         assert!(enabled_for(&json!({ "Vendor": "Contoso" })).is_empty());
         assert!(enabled_for(&json!({ "Vendor": "Supermicro" })).is_empty());
         assert!(!enabled_for(&json!({ "Vendor": "Dell" })).is_empty());
+    }
+
+    #[test]
+    fn bluefield_null_members_are_normalized_only_in_listed_collections() {
+        let document = json!({
+            "@odata.type": "#Chassis.v1_22_0.Chassis",
+            "Members": null,
+            "Processors": {
+                "@odata.type": "#ProcessorCollection.ProcessorCollection",
+                "Members": null,
+                "Members@odata.count": 0,
+            },
+            "Storage": {
+                "@odata.type": "#StorageCollection.StorageCollection",
+                "Members": null,
+            },
+            "BootOptions": {
+                "@odata.type": "#BootOptionCollection.BootOptionCollection",
+                "Members": [{ "@odata.id": "/redfish/v1/Systems/Bluefield/BootOptions/Boot0001" }],
+            },
+            "Oem": { "Members": null },
+        });
+        let bluefield = enabled_for(&json!({ "Vendor": "Nvidia", "Product": "BlueField-3 DPU" }));
+        let mut expected = document.clone();
+        expected["Storage"]["Members"] = json!([]);
+        assert_eq!(repaired(&bluefield, document.clone()), expected);
+
+        let hpe = enabled_for(&json!({ "Vendor": "HPE" }));
+        assert_eq!(repaired(&hpe, document.clone()), document);
     }
 
     #[test]
