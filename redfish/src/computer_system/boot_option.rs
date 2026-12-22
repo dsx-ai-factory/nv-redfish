@@ -16,10 +16,8 @@
 //!
 
 use crate::computer_system::BootOptionReference;
-use crate::patch_support::CollectionWithPatch;
 use crate::schema::boot_option::BootOption as BootOptionSchema;
 use crate::schema::boot_option_collection::BootOptionCollection as BootOptionCollectionSchema;
-use crate::schema::resource::ResourceCollection;
 use crate::Error;
 use crate::NvBmc;
 use nv_redfish_core::Bmc;
@@ -41,35 +39,13 @@ pub struct BootOptionCollection<B: Bmc> {
     collection: Arc<BootOptionCollectionSchema>,
 }
 
-impl<B: Bmc> CollectionWithPatch<BootOptionCollectionSchema, BootOptionSchema, B>
-    for BootOptionCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<BootOptionSchema>>,
-    ) -> BootOptionCollectionSchema {
-        BootOptionCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
-    }
-}
-
 impl<B: Bmc> BootOptionCollection<B> {
     /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<BootOptionCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = Self::expand_collection(bmc, nav, None, None).await?;
+        let collection = bmc.expand_property(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,

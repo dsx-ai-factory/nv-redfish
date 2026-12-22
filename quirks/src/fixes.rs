@@ -290,6 +290,14 @@ pub fn normalize_pem_chain_type(mut v: Value) -> Value {
     v
 }
 
+/// BlueField BMCs can report an empty collection with null `Members`.
+pub fn normalize_null_collection_members(mut v: Value) -> Value {
+    if let Some(members) = v.get_mut("Members").filter(|members| members.is_null()) {
+        *members = Value::Array(Vec::new());
+    }
+    v
+}
+
 /// Certificate collections a DPU or GB host BMC inlines into the AccountService without
 /// the `Name` every resource requires become references to themselves, to
 /// be read on their own when asked for.

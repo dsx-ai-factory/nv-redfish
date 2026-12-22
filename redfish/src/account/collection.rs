@@ -41,12 +41,9 @@ use crate::account::AccountConfig;
 use crate::account::AccountReply;
 use crate::account::ManagerAccountCreate;
 use crate::account::ManagerAccountUpdate;
-use crate::patch_support::CollectionWithPatch;
 use crate::schema::account_service::MfaBypassUpdate;
-use crate::schema::manager_account::ManagerAccount;
 use crate::schema::manager_account::SnmpUserInfoUpdate;
 use crate::schema::manager_account_collection::ManagerAccountCollection;
-use crate::schema::resource::ResourceCollection;
 use crate::schema::SettingsUpdateAnnotations;
 use crate::Error;
 use crate::NvBmc;
@@ -94,28 +91,6 @@ pub struct AccountCollection<B: Bmc> {
     collection: Arc<ManagerAccountCollection>,
 }
 
-impl<B: Bmc> CollectionWithPatch<ManagerAccountCollection, ManagerAccount, B>
-    for AccountCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<ManagerAccount>>,
-    ) -> ManagerAccountCollection {
-        ManagerAccountCollection {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
-    }
-}
-
 impl<B: Bmc> AccountCollection<B> {
     fn fixed_slot_read_error_is_skippable(error: &Error<B>) -> bool {
         match error {
@@ -135,7 +110,7 @@ impl<B: Bmc> AccountCollection<B> {
         collection_ref: &NavProperty<ManagerAccountCollection>,
         config: Config,
     ) -> Result<Self, Error<B>> {
-        let collection = Self::expand_collection(&bmc, collection_ref, None, None).await?;
+        let collection = bmc.expand_property(collection_ref).await?;
         Ok(Self {
             config,
             bmc,

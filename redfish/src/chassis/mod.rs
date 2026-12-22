@@ -72,10 +72,8 @@ pub use thermal::Thermal;
 
 use crate::core::NavProperty;
 use crate::entity_link::EntityLink;
-use crate::patch_support::CollectionWithPatch;
 use crate::schema::chassis::Chassis as ChassisSchema;
 use crate::schema::chassis_collection::ChassisCollection as ChassisCollectionSchema;
-use crate::schema::resource::ResourceCollection;
 use crate::Error;
 use crate::NvBmc;
 use crate::ServiceRoot;
@@ -97,9 +95,7 @@ impl<B: Bmc> ChassisCollection<B> {
         root: &ServiceRoot<B>,
     ) -> Result<Option<Self>, Error<B>> {
         if let Some(collection_ref) = &root.root.chassis {
-            Self::expand_collection(bmc, collection_ref, None, None)
-                .await
-                .map(Some)
+            bmc.expand_property(collection_ref).await.map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
             bmc.expand_property(&NavProperty::new_reference(
                 format!("{}/Chassis", root.root.odata_id).into(),
@@ -129,27 +125,5 @@ impl<B: Bmc> ChassisCollection<B> {
         }
 
         Ok(chassis_members)
-    }
-}
-
-impl<B: Bmc> CollectionWithPatch<ChassisCollectionSchema, ChassisSchema, B>
-    for ChassisCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<ChassisSchema>>,
-    ) -> ChassisCollectionSchema {
-        ChassisCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
     }
 }
