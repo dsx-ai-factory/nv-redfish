@@ -37,6 +37,7 @@ nv-redfish = { workspace = true, features = [
     "managers",
     "manager-network-protocol",
     "memory",
+    "pagination",
     "processors",
     "network-adapters",
     "oem-dell-attributes",

@@ -116,6 +116,12 @@ Common feature groups:
   concurrency limits. Does not imply `bmc-http` or enable the `reqwest`
   client; combine with `bmc-http`, `bmc-http-native-tls`, or
   `bmc-http-rustls-no-provider` when using `bmc_http::reqwest`.
+- `pagination` enables `nv_redfish::pagination::Pages<C>` for typed collection
+  reads. Start with `Pages::new(first_id)` or resume an existing page with
+  `Pages::from_page(requested_id, &page)`. Relative links work without a
+  BMC endpoint. Use `.with_endpoint(endpoint)` to allow same-origin absolute
+  links. Call `next(&bmc)` to fetch one page or `next_with(fetch)` to schedule
+  each read yourself. Existing resource helpers keep their current behavior.
 - `resource-serialization`: enable Serde serialization for generated read and
   excerpt models.
 - `std-redfish`: enable a broad standard Redfish surface.

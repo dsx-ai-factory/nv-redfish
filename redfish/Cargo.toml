@@ -47,6 +47,8 @@ http-extras = [
     "nv-redfish-bmc-http/http-extras",
 ]
 resource-serialization = []
+# Lazy page traversal with same-origin URI resolution.
+pagination = ["dep:url"]
 
 std-redfish = [
     "accounts",
@@ -159,6 +161,7 @@ impl-nv-bmc-expand = []
 impl-entity-link = []
 
 [dependencies]
+url = { workspace = true, optional = true }
 nv-redfish-core = { workspace = true }
 nv-redfish-quirks = { workspace = true }
 nv-redfish-bmc-http = { workspace = true, optional = true }

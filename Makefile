@@ -80,6 +80,7 @@ compile-only-feature-sets = computer-systems,processors,controls \
              chassis,network-adapters \
              chassis,network-adapters,network-device-functions \
              bmc-http \
+             pagination \
              bmc-http,update-service \
              http-extras \
              computer-systems,bios,boot-options,storages,memory,processors \
