@@ -202,6 +202,11 @@ const RULES: &[Rule] = &[
         covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.06"),
         quirks: &[Quirk::ExpandIsNotWorkingProperly],
     },
+    // A Compal HGX B300 host BMC on AMI firmware (RtpVersion 13.03).
+    Rule {
+        covers: |root| root.vendor_is("AMI") && root.ami_rtp_version_is("13.03"),
+        quirks: &[Quirk::ExpandIsNotWorkingProperly],
+    },
     // NVIDIA's BMC firmware.
     Rule {
         covers: |root| root.vendor_is("NVIDIA"),
@@ -711,6 +716,14 @@ mod tests {
                     "Vendor": "AMI",
                     "RedfishVersion": "1.15.1",
                     "Oem": { "Ami": { "RtpVersion": "13.06" } }
+                }),
+                &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
+            ),
+            (
+                json!({
+                    "Vendor": "AMI",
+                    "RedfishVersion": "1.15.1",
+                    "Oem": { "Ami": { "RtpVersion": "13.03" } }
                 }),
                 &[Quirk::RejectsOwnEtag, Quirk::ExpandIsNotWorkingProperly],
             ),
