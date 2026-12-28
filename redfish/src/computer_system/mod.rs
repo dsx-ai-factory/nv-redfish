@@ -53,7 +53,7 @@ use crate::NvBmc;
 use crate::ServiceRoot;
 use nv_redfish_core::Bmc;
 use nv_redfish_core::NavProperty;
-use std::convert::identity;
+use nv_redfish_quirks::BmcQuirks;
 use std::sync::Arc;
 
 #[doc(inline)]
@@ -117,20 +117,9 @@ impl<B: Bmc> SystemCollection<B> {
         bmc: &NvBmc<B>,
         root: &ServiceRoot<B>,
     ) -> Result<Option<Self>, Error<B>> {
-        let mut filters = Vec::new();
-        if let Some(odata_id_filter) = bmc.quirks.filter_computer_system_odata_ids() {
-            filters.push(Box::new(move |js: &JsonValue| {
-                js.get("@odata.id")
-                    .and_then(|v| v.as_str())
-                    .map(odata_id_filter)
-                    .is_some_and(identity)
-            }));
-        }
-        let filters_fn = (!filters.is_empty())
-            .then(move || Arc::new(move |v: &JsonValue| filters.iter().any(|f| f(v))) as FilterFn);
-
         if let Some(collection_ref) = &root.root.systems {
-            Self::expand_collection(bmc, collection_ref, None, filters_fn.as_ref())
+            let filter = member_filter(&bmc.quirks);
+            Self::expand_collection(bmc, collection_ref, None, filter.as_ref())
                 .await
                 .map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
@@ -199,4 +188,26 @@ impl<B: Bmc> CollectionWithPatch<ComputerSystemCollectionSchema, ComputerSystemS
             members,
         }
     }
+}
+
+pub(crate) async fn get_system_collection<B: Bmc>(
+    bmc: &NvBmc<B>,
+    nav: &NavProperty<ComputerSystemCollectionSchema>,
+) -> Result<Arc<ComputerSystemCollectionSchema>, Error<B>> {
+    if let Some(filter) = member_filter(&bmc.quirks) {
+        SystemCollection::get_collection(bmc, nav, &filter).await
+    } else {
+        nav.get(bmc.as_ref()).await.map_err(Error::from)
+    }
+}
+
+fn member_filter(quirks: &BmcQuirks) -> Option<FilterFn> {
+    quirks.filter_computer_system_odata_ids().map(|keep_id| {
+        Arc::new(move |member: &JsonValue| {
+            member
+                .get("@odata.id")
+                .and_then(|id| id.as_str())
+                .is_some_and(keep_id)
+        }) as FilterFn
+    })
 }

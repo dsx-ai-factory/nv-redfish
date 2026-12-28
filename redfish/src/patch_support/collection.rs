@@ -14,7 +14,6 @@
 // limitations under the License.
 
 use crate::patch_support::FilterFn;
-use crate::patch_support::JsonValue;
 use crate::patch_support::Payload;
 use crate::patch_support::ReadPatchFn;
 use crate::schema::resource::Oem;
@@ -45,6 +44,19 @@ where
 {
     fn convert_patched(base: ResourceCollection, members: Vec<NavProperty<M>>) -> T;
 
+    #[cfg(feature = "computer-systems")]
+    async fn get_collection(
+        bmc: &NvBmc<B>,
+        nav: &NavProperty<T>,
+        filter_fn: &FilterFn,
+    ) -> Result<Arc<T>, Error<B>> {
+        let collection = NavProperty::<Collection>::new_reference(nav.id().clone())
+            .get(bmc.as_ref())
+            .await?;
+        let members = collection.members(None, Some(filter_fn))?;
+        Ok(Arc::new(Self::convert_patched(collection.base(), members)))
+    }
+
     async fn expand_collection(
         bmc: &NvBmc<B>,
         nav: &NavProperty<T>,
@@ -57,8 +69,6 @@ where
             // that requires to pay the price.
             let patched_collection_ref = NavProperty::<Collection>::new_reference(nav.id().clone());
             let collection = bmc.expand_property(&patched_collection_ref).await?;
-            let patch_fn = patch_fn.map(AsRef::as_ref);
-            let filter_fn = filter_fn.map(AsRef::as_ref);
             let members = collection.members(patch_fn, filter_fn)?;
             Ok(Arc::new(Self::convert_patched(collection.base(), members)))
         } else {
@@ -94,17 +104,17 @@ impl Collection {
         }
     }
 
-    fn members<T, FP, FF, B>(
+    fn members<T, B>(
         &self,
-        patch_fn: Option<&FP>,
-        filter_fn: Option<&FF>,
+        patch_fn: Option<&ReadPatchFn>,
+        filter_fn: Option<&FilterFn>,
     ) -> Result<Vec<NavProperty<T>>, Error<B>>
     where
         T: EntityTypeRef + for<'de> Deserialize<'de>,
-        FP: Fn(JsonValue) -> JsonValue + ?Sized,
-        FF: Fn(&JsonValue) -> bool + ?Sized,
         B: Bmc,
     {
+        let patch_fn = patch_fn.map(AsRef::as_ref);
+        let filter_fn = filter_fn.map(AsRef::as_ref);
         self.members
             .iter()
             .filter(|v| filter_fn.is_none_or(|ff| v.filter(ff)))
