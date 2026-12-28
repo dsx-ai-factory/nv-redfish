@@ -877,9 +877,14 @@ impl<'a> StructDef<'a> {
             tokens.extend(quote! {
                 impl nv_redfish_core::CollectionPage for #name {
                     type Member = NavProperty<#member>;
-                    fn odata_type(&self) -> &str { &self.odata_type }
-                    fn members(&self) -> &[Self::Member] { &self.members }
-                    fn next_link(&self) -> Option<&ODataId> { self.members_next_link.as_ref() }
+                    fn collection_info(&self) -> nv_redfish_core::CollectionInfo<'_, Self::Member> {
+                        nv_redfish_core::CollectionInfo {
+                            odata_type: &self.odata_type,
+                            members: &self.members,
+                            members_count: self.members_count,
+                            next_link: self.members_next_link.as_ref(),
+                        }
+                    }
                 }
             });
         }

@@ -16,6 +16,7 @@
 
 use nv_redfish::schema::computer_system_collection::ComputerSystemCollection;
 use nv_redfish::schema::memory_collection::MemoryCollection;
+use nv_redfish_core::CollectionPage;
 use serde_json::json;
 
 #[test]
@@ -33,7 +34,7 @@ fn reads_collection_annotations_without_changing_the_member_list() {
     assert!(!format!("{page:?}").contains("a%2Bb"));
     assert_eq!(page.members_next_link.as_ref().unwrap().to_string(), next);
     assert_eq!(page.members.len(), 1);
-    assert_eq!(page.members_count, Some(12));
+    assert_eq!(page.collection_info().members_count, Some(12));
 }
 
 #[test]
@@ -45,11 +46,11 @@ fn distinguishes_missing_count_from_zero() {
         "Members": []
     });
     let page: ComputerSystemCollection = serde_json::from_value(document.clone()).expect("unpaged");
-    assert_eq!(page.members_count, None);
+    assert_eq!(page.collection_info().members_count, None);
     assert_eq!(page.members_next_link, None);
     document["Members@odata.count"] = json!(0);
     document["Members@odata.nextLink"] = json!(null);
     let page: ComputerSystemCollection = serde_json::from_value(document).expect("empty page");
-    assert_eq!(page.members_count, Some(0));
+    assert_eq!(page.collection_info().members_count, Some(0));
     assert_eq!(page.members_next_link, None);
 }

@@ -20,6 +20,7 @@ use crate::schema::resource::ResourceCollection;
 use crate::Error;
 use crate::NvBmc;
 use nv_redfish_core::Bmc;
+use nv_redfish_core::CollectionInfo;
 use nv_redfish_core::CollectionPage;
 use nv_redfish_core::EntityTypeRef;
 use nv_redfish_core::Expandable;
@@ -85,14 +86,13 @@ struct Collection {
 
 impl CollectionPage for Collection {
     type Member = Payload;
-    fn members(&self) -> &[Payload] {
-        &self.members
-    }
-    fn next_link(&self) -> Option<&ODataId> {
-        self.base.members_next_link.as_ref()
-    }
-    fn odata_type(&self) -> &str {
-        &self.base.odata_type
+    fn collection_info(&self) -> CollectionInfo<'_, Self::Member> {
+        CollectionInfo {
+            odata_type: &self.base.odata_type,
+            members: &self.members,
+            members_count: self.base.members_count,
+            next_link: self.base.members_next_link.as_ref(),
+        }
     }
 }
 
