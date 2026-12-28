@@ -21,6 +21,8 @@ use crate::hardware_id::Manufacturer as HardwareIdManufacturer;
 use crate::hardware_id::Model as HardwareIdModel;
 use crate::hardware_id::PartNumber as HardwareIdPartNumber;
 use crate::hardware_id::SerialNumber as HardwareIdSerialNumber;
+#[cfg(feature = "chassis")]
+use crate::pagination::Pages;
 use crate::schema::pcie_device::PcieDevice as PcieDeviceSchema;
 #[cfg(feature = "chassis")]
 use crate::schema::pcie_device_collection::PcieDeviceCollection as PcieDeviceCollectionSchema;
@@ -43,31 +45,30 @@ use tagged_types::TaggedType;
 #[cfg(feature = "chassis")]
 pub struct PcieDeviceCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<PcieDeviceCollectionSchema>,
+    collection: Pages<PcieDeviceCollectionSchema>,
 }
 
 #[cfg(feature = "chassis")]
 impl<B: Bmc> PcieDeviceCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<PcieDeviceCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List PCIe devices from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching a PCIe device fails.
     pub async fn members(&self) -> Result<Vec<PcieDevice<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(PcieDevice::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -107,7 +108,6 @@ pub struct PcieDevice<B: Bmc> {
 }
 
 impl<B: Bmc> PcieDevice<B> {
-    /// Create a new log service handle.
     #[cfg(feature = "chassis")]
     pub(crate) async fn new(
         bmc: &NvBmc<B>,

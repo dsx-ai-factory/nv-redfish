@@ -16,6 +16,7 @@
 //!
 
 use crate::computer_system::BootOptionReference;
+use crate::pagination::Pages;
 use crate::schema::boot_option::BootOption as BootOptionSchema;
 use crate::schema::boot_option_collection::BootOptionCollection as BootOptionCollectionSchema;
 use crate::Error;
@@ -36,30 +37,29 @@ pub use crate::schema::boot_option::BootOptionUpdate;
 /// Provides functions to access collection members.
 pub struct BootOptionCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<BootOptionCollectionSchema>,
+    collection: Pages<BootOptionCollectionSchema>,
 }
 
 impl<B: Bmc> BootOptionCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<BootOptionCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List boot options from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching a boot option fails.
     pub async fn members(&self) -> Result<Vec<BootOption<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(BootOption::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -97,7 +97,6 @@ pub struct BootOption<B: Bmc> {
 }
 
 impl<B: Bmc> BootOption<B> {
-    /// Create a new log service handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<BootOptionSchema>,

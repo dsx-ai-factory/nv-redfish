@@ -846,12 +846,48 @@ impl<'a> StructDef<'a> {
         }
     }
 
+    // Filtered schemas can retain Members as opaque references. Only expose
+    // the typed API when the generated field is Vec<NavProperty<Member>>.
+    fn collection_member(&self) -> Option<QualifiedName<'a>> {
+        if !self.odata.is_resource_collection.into_inner() {
+            return None;
+        }
+        self.read_nav_properties().find_map(|nav| match nav {
+            NavProperty::Expandable(p)
+                if p.name.inner().inner() == "Members"
+                    && matches!(p.ptype, OneOrCollection::Collection(_))
+                    && p.redfish.is_required.into_inner()
+                    && !p.nullable.into_inner()
+                    && p.redfish.excerpt_copy.is_none() =>
+            {
+                Some(p.ptype.name())
+            }
+            _ => None,
+        })
+    }
+
     fn generate_entity_type_traits(&self, tokens: &mut TokenStream, config: &Config) {
         let name = self.name;
         let top = &config.top_module_alias;
         tokens.extend(quote! {
             impl #top::Expandable for #name {}
         });
+        if let Some(member) = self.collection_member() {
+            let member = FullTypeName::new(member, config);
+            tokens.extend(quote! {
+                impl nv_redfish_core::CollectionPage for #name {
+                    type Member = NavProperty<#member>;
+                    fn collection_info(&self) -> nv_redfish_core::CollectionInfo<'_, Self::Member> {
+                        nv_redfish_core::CollectionInfo {
+                            odata_type: &self.odata_type,
+                            members: &self.members,
+                            members_count: self.members_count,
+                            next_link: self.members_next_link.as_ref(),
+                        }
+                    }
+                }
+            });
+        }
         let update_name = self.name.for_update(None);
         if self.odata.updatable.is_some_and(|v| v.inner().value) {
             tokens.extend(quote! {

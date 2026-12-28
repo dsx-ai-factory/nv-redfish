@@ -17,6 +17,7 @@
 
 use crate::computer_system::Drive;
 use crate::entity_link::{EntityLink, FromLink};
+use crate::pagination::Pages;
 use crate::schema::storage::Storage as StorageSchema;
 use crate::schema::storage::StorageController as EmbeddedStorageControllerSchema;
 use crate::schema::storage_collection::StorageCollection as StorageCollectionSchema;
@@ -134,12 +135,9 @@ impl<B: Bmc> Storage<B> {
     /// Returns an error if fetching the collection or a member fails.
     pub async fn controllers(&self) -> Result<Option<Vec<StorageController<B>>>, Error<B>> {
         if let Some(collection_ref) = &self.data.controllers {
-            let collection = collection_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
-            let mut controllers = Vec::with_capacity(collection.members.len());
-            for m in &collection.members {
+            let collection = self.bmc.get_collection(collection_ref).await?;
+            let mut controllers = Vec::new();
+            for m in collection.members() {
                 let data = m.get(self.bmc.as_ref()).await.map_err(Error::from)?;
                 controllers.push(StorageController::from_data(data));
             }
@@ -255,12 +253,14 @@ impl<B: Bmc> VolumeCollection<B> {
     ///
     /// Returns an error if the collection or a member cannot be fetched.
     pub async fn members(&self) -> Result<Vec<Volume<B>>, Error<B>> {
-        let collection = NavProperty::<VolumeCollectionSchema>::new_reference(self.id.clone())
-            .get(self.bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
-        let mut volumes = Vec::with_capacity(collection.members.len());
-        for member in &collection.members {
+        let collection = self
+            .bmc
+            .get_collection(&NavProperty::<VolumeCollectionSchema>::new_reference(
+                self.id.clone(),
+            ))
+            .await?;
+        let mut volumes = Vec::new();
+        for member in collection.members() {
             let data = member.get(self.bmc.as_ref()).await.map_err(Error::from)?;
             volumes.push(Volume::from_data(data));
         }
@@ -331,7 +331,7 @@ impl<B: Bmc> VolumeCollection<B> {
 #[cfg(feature = "storages")]
 pub struct StorageCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<StorageCollectionSchema>,
+    collection: Pages<StorageCollectionSchema>,
 }
 
 #[cfg(feature = "storages")]
@@ -341,7 +341,7 @@ impl<B: Bmc> StorageCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<StorageCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -356,22 +356,21 @@ impl<B: Bmc> StorageCollection<B> {
     #[must_use]
     pub(crate) fn member_links(&self) -> Vec<StorageLink<B>> {
         self.collection
-            .members
-            .iter()
+            .members()
             .map(|member| {
                 StorageLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
             })
             .collect()
     }
 
-    /// List all storages available in this BMC.
+    /// List storage resources from all pages in service order.
     ///
     /// # Errors
     ///
     /// Returns an error if fetching storage data fails.
     pub async fn members(&self) -> Result<Vec<Storage<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(Storage::new(&self.bmc, m).await?);
         }
         Ok(members)

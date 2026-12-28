@@ -164,6 +164,27 @@ pub trait EntityTypeRef: Send + Sync + Sized {
     }
 }
 
+/// Borrowed fields of a single Redfish collection page.
+pub struct CollectionInfo<'a, M> {
+    /// The collection's `@odata.type`.
+    pub odata_type: &'a str,
+    /// Members returned on this page, in response order.
+    pub members: &'a [M],
+    /// Reported total across all pages (`Members@odata.count`), if present.
+    pub members_count: Option<u64>,
+    /// The server-provided `Members@odata.nextLink`, if present.
+    pub next_link: Option<&'a ODataId>,
+}
+
+/// A generated Redfish resource collection representing one response page.
+pub trait CollectionPage: EntityTypeRef {
+    /// The navigation property for an individual member.
+    type Member: Send + Sync;
+
+    /// Borrow this page's fields without fetching subsequent pages.
+    fn collection_info(&self) -> CollectionInfo<'_, Self::Member>;
+}
+
 /// Defines entity types that support `$expand` via query parameters.
 pub trait Expandable: EntityTypeRef + for<'de> Deserialize<'de> + 'static {
     /// Expand the entity according to the provided query.

@@ -22,18 +22,12 @@ mod item;
 mod network_protocol;
 
 use crate::core::NavProperty;
-use crate::patch_support::CollectionWithPatch;
-use crate::patch_support::FilterFn;
-use crate::patch_support::JsonValue;
-use crate::schema::manager::Manager as ManagerSchema;
+use crate::patch_support::CollectionMembers;
 use crate::schema::manager_collection::ManagerCollection as ManagerCollectionSchema;
-use crate::schema::resource::ResourceCollection;
 use crate::Error;
 use crate::NvBmc;
 use crate::ServiceRoot;
 use nv_redfish_core::Bmc;
-use std::convert::identity;
-use std::sync::Arc;
 
 pub use item::Manager;
 #[cfg(feature = "manager-network-protocol")]
@@ -51,7 +45,7 @@ pub use crate::schema::manager::ResetToDefaultsType as ManagerResetToDefaultsTyp
 /// Provides functions to access collection members.
 pub struct ManagerCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<ManagerCollectionSchema>,
+    collection: CollectionMembers<ManagerCollectionSchema>,
 }
 
 impl<B: Bmc> ManagerCollection<B> {
@@ -60,26 +54,16 @@ impl<B: Bmc> ManagerCollection<B> {
         bmc: &NvBmc<B>,
         root: &ServiceRoot<B>,
     ) -> Result<Option<Self>, Error<B>> {
-        let mut filters = Vec::new();
-        if let Some(odata_id_filter) = bmc.quirks.filter_manager_odata_ids() {
-            filters.push(Box::new(move |js: &JsonValue| {
-                js.get("@odata.id")
-                    .and_then(|v| v.as_str())
-                    .map(odata_id_filter)
-                    .is_some_and(identity)
-            }));
-        }
-        let filters_fn = (!filters.is_empty())
-            .then(move || Arc::new(move |v: &JsonValue| filters.iter().any(|f| f(v))) as FilterFn);
-
         if let Some(collection_ref) = &root.root.managers {
-            Self::expand_collection(bmc, collection_ref, None, filters_fn.as_ref())
+            bmc.expand_members(collection_ref, bmc.quirks.filter_manager_odata_ids(), None)
                 .await
                 .map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
-            bmc.expand_property(&NavProperty::new_reference(
-                format!("{}/Managers", root.root.odata_id).into(),
-            ))
+            bmc.expand_members(
+                &NavProperty::new_reference(format!("{}/Managers", root.root.odata_id).into()),
+                None,
+                None,
+            )
             .await
             .map(Some)
         } else {
@@ -93,38 +77,16 @@ impl<B: Bmc> ManagerCollection<B> {
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List managers from all pages in service order.
     ///
     /// # Errors
     ///
     /// Returns an error if fetching manager data fails.
     pub async fn members(&self) -> Result<Vec<Manager<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.iter() {
             members.push(Manager::new(&self.bmc, m).await?);
         }
         Ok(members)
-    }
-}
-
-impl<B: Bmc> CollectionWithPatch<ManagerCollectionSchema, ManagerSchema, B>
-    for ManagerCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<ManagerSchema>>,
-    ) -> ManagerCollectionSchema {
-        ManagerCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
     }
 }

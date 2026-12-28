@@ -21,6 +21,7 @@
 use crate::core::NavProperty;
 #[cfg(feature = "oem-delta")]
 use crate::oem::delta::DeltaPowerShelf;
+use crate::pagination::Pages;
 use crate::schema::power_distribution::PowerDistribution as PowerDistributionSchema;
 use crate::schema::power_distribution_collection::PowerDistributionCollection as PowerDistributionCollectionSchema;
 use crate::schema::power_equipment::PowerEquipment as PowerEquipmentSchema;
@@ -92,7 +93,7 @@ impl<B: Bmc> PowerEquipment<B> {
 /// Provides functions to access `PowerShelves` members.
 pub struct PowerShelfCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<PowerDistributionCollectionSchema>,
+    collection: Pages<PowerDistributionCollectionSchema>,
 }
 
 impl<B: Bmc> PowerShelfCollection<B> {
@@ -100,7 +101,7 @@ impl<B: Bmc> PowerShelfCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<PowerDistributionCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -113,8 +114,8 @@ impl<B: Bmc> PowerShelfCollection<B> {
     ///
     /// Returns an error if fetching power shelf data fails.
     pub async fn members(&self) -> Result<Vec<PowerShelf<B>>, Error<B>> {
-        let mut members = Vec::with_capacity(self.collection.members.len());
-        for member in &self.collection.members {
+        let mut members = Vec::new();
+        for member in self.collection.members() {
             members.push(PowerShelf::new(&self.bmc, member).await?);
         }
 

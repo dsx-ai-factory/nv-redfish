@@ -42,19 +42,14 @@ pub mod secure_boot_database;
 pub mod storage;
 
 use crate::entity_link::EntityLink;
-use crate::patch_support::CollectionWithPatch;
-use crate::patch_support::FilterFn;
-use crate::patch_support::JsonValue;
+use crate::patch_support::CollectionMembers;
 use crate::schema::computer_system::ComputerSystem as ComputerSystemSchema;
 use crate::schema::computer_system_collection::ComputerSystemCollection as ComputerSystemCollectionSchema;
-use crate::schema::resource::ResourceCollection;
 use crate::Error;
 use crate::NvBmc;
 use crate::ServiceRoot;
 use nv_redfish_core::Bmc;
 use nv_redfish_core::NavProperty;
-use nv_redfish_quirks::BmcQuirks;
-use std::sync::Arc;
 
 #[doc(inline)]
 pub use item::{BootOptionReference, BootUpdate, ComputerSystem, ComputerSystemUpdate};
@@ -109,7 +104,7 @@ pub type ComputerSystemLink<B> = EntityLink<B, ComputerSystemSchema>;
 /// Provides functions to access collection members.
 pub struct SystemCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<ComputerSystemCollectionSchema>,
+    collection: CollectionMembers<ComputerSystemCollectionSchema>,
 }
 
 impl<B: Bmc> SystemCollection<B> {
@@ -118,14 +113,19 @@ impl<B: Bmc> SystemCollection<B> {
         root: &ServiceRoot<B>,
     ) -> Result<Option<Self>, Error<B>> {
         if let Some(collection_ref) = &root.root.systems {
-            let filter = member_filter(&bmc.quirks);
-            Self::expand_collection(bmc, collection_ref, None, filter.as_ref())
-                .await
-                .map(Some)
+            bmc.expand_members(
+                collection_ref,
+                bmc.quirks.filter_computer_system_odata_ids(),
+                None,
+            )
+            .await
+            .map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
-            bmc.expand_property(&NavProperty::new_reference(
-                format!("{}/Systems", root.root.odata_id).into(),
-            ))
+            bmc.expand_members(
+                &NavProperty::new_reference(format!("{}/Systems", root.root.odata_id).into()),
+                None,
+                None,
+            )
             .await
             .map(Some)
         } else {
@@ -139,75 +139,34 @@ impl<B: Bmc> SystemCollection<B> {
         })
     }
 
-    /// Links to the computer systems in this collection.
+    /// Return system links from all pages in service order.
     ///
     /// Makes no request. [`EntityLink::upgrade`] loads one
     /// [`ComputerSystem`] without the other members.
     #[must_use]
     pub fn member_links(&self) -> Vec<ComputerSystemLink<B>> {
+        self.links_with(&self.bmc)
+    }
+
+    pub(crate) fn links_with(&self, bmc: &NvBmc<B>) -> Vec<ComputerSystemLink<B>> {
         self.collection
-            .members
             .iter()
             .map(|member| {
-                ComputerSystemLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
+                ComputerSystemLink::new(bmc, NavProperty::new_reference(member.id().clone()))
             })
             .collect()
     }
 
-    /// List all computer systems available in this BMC.
+    /// List systems from all pages in service order, reusing expanded members.
     ///
     /// # Errors
     ///
     /// Returns an error if fetching system data fails.
     pub async fn members(&self) -> Result<Vec<ComputerSystem<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.iter() {
             members.push(ComputerSystem::new(&self.bmc, m).await?);
         }
         Ok(members)
     }
-}
-
-impl<B: Bmc> CollectionWithPatch<ComputerSystemCollectionSchema, ComputerSystemSchema, B>
-    for SystemCollection<B>
-{
-    fn convert_patched(
-        base: ResourceCollection,
-        members: Vec<NavProperty<ComputerSystemSchema>>,
-    ) -> ComputerSystemCollectionSchema {
-        ComputerSystemCollectionSchema {
-            odata_id: base.odata_id,
-            odata_etag: base.odata_etag,
-            odata_type: base.odata_type,
-            members_next_link: base.members_next_link,
-            members_count: base.members_count,
-            settings_annotations: base.settings_annotations,
-            description: base.description,
-            name: base.name,
-            oem: base.oem,
-            members,
-        }
-    }
-}
-
-pub(crate) async fn get_system_collection<B: Bmc>(
-    bmc: &NvBmc<B>,
-    nav: &NavProperty<ComputerSystemCollectionSchema>,
-) -> Result<Arc<ComputerSystemCollectionSchema>, Error<B>> {
-    if let Some(filter) = member_filter(&bmc.quirks) {
-        SystemCollection::get_collection(bmc, nav, &filter).await
-    } else {
-        nav.get(bmc.as_ref()).await.map_err(Error::from)
-    }
-}
-
-fn member_filter(quirks: &BmcQuirks) -> Option<FilterFn> {
-    quirks.filter_computer_system_odata_ids().map(|keep_id| {
-        Arc::new(move |member: &JsonValue| {
-            member
-                .get("@odata.id")
-                .and_then(|id| id.as_str())
-                .is_some_and(keep_id)
-        }) as FilterFn
-    })
 }

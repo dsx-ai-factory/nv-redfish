@@ -775,3 +775,40 @@ async fn computer_system_reset_preserves_success_message_for_strict_inspection(
 
     Ok(())
 }
+
+#[test]
+async fn chassis_links_preserve_opaque_continuation_queries() -> Result<(), Box<dyn StdError>> {
+    let server = MockServer::start().await;
+    let uri = "/redfish/v1/Chassis";
+    let root = nv_redfish_tests::anonymous_1_9_service_root(
+        &ODataId::service_root(),
+        json!({"Chassis": {ODATA_ID: uri}}),
+    );
+    serve_cached(&server, "/redfish/v1", &root).await;
+    let token = "$skiptoken=a%2Bb%26c";
+    for (query, member, next) in [
+        (None, "1", Some(format!("?{token}"))),
+        (Some(token), "2", None),
+    ] {
+        let body = json!({
+            ODATA_ID: uri,
+            ODATA_TYPE: "#ChassisCollection.ChassisCollection",
+            "Name": "Chassis",
+            "Members": [{ODATA_ID: format!("{uri}/{member}")}],
+            "Members@odata.nextLink": next
+        });
+        Mock::given(method("GET"))
+            .and(path(uri))
+            .and(move |req: &wiremock::Request| req.url.query() == query)
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let root = ServiceRoot::new(transport(&server)?).await?;
+    let links = root.chassis_links().await?.ok_or("chassis")?;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].odata_id(), &id("/redfish/v1/Chassis/1"));
+    assert_eq!(links[1].odata_id(), &id("/redfish/v1/Chassis/2"));
+    Ok(())
+}

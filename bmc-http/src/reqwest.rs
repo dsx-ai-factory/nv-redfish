@@ -101,7 +101,7 @@ pub enum BmcError {
     JsonError(serde_path_to_error::Error<serde_json::Error>),
     /// Unexpected HTTP response.
     InvalidResponse {
-        /// URL in request that caused error.
+        /// Request URL. Resource reads omit the query to protect continuation tokens.
         url: url::Url,
         /// Returned status.
         status: reqwest::StatusCode,
@@ -135,7 +135,10 @@ pub enum BmcError {
 }
 
 impl From<reqwest::Error> for BmcError {
-    fn from(value: reqwest::Error) -> Self {
+    fn from(mut value: reqwest::Error) -> Self {
+        if let Some(url) = value.url_mut() {
+            url.set_query(None);
+        }
         Self::ReqwestError(value)
     }
 }
@@ -880,8 +883,10 @@ impl Client {
         T: DeserializeOwned,
     {
         if !response.status().is_success() {
+            let mut url = response.url().clone();
+            url.set_query(None);
             return Err(BmcError::InvalidResponse {
-                url: response.url().clone(),
+                url,
                 status: response.status(),
                 text: response.text().await.unwrap_or_else(|_| "<no data>".into()),
             });
@@ -891,7 +896,7 @@ impl Client {
 
         let etag_header = etag_from_headers(&headers);
 
-        let body = response.bytes().await.map_err(BmcError::ReqwestError)?;
+        let body = response.bytes().await?;
 
         let mut value: serde_json::Value =
             serde_json::from_slice(&body).map_err(BmcError::DecodeError)?;
@@ -1704,7 +1709,10 @@ mod tests {
 
         let response = client
             .get::<serde_json::Value>(
-                Url::parse(&format!("{}{source_path}", source_server.uri()))?,
+                Url::parse(&format!(
+                    "{}{source_path}?token=opaque-token",
+                    source_server.uri()
+                ))?,
                 &credentials,
                 None,
                 &headers,
@@ -1714,7 +1722,7 @@ mod tests {
 
         assert!(matches!(
             response,
-            Err(BmcError::ReqwestError(error)) if error.is_redirect()
+            Err(BmcError::ReqwestError(error)) if error.is_redirect() && error.url().is_some_and(|url| url.query().is_none())
         ));
 
         destination_server.verify().await;

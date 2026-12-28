@@ -25,7 +25,6 @@ mod power_supply;
 mod thermal;
 
 use nv_redfish_core::Bmc;
-use std::sync::Arc;
 
 #[doc(inline)]
 pub use item::Chassis;
@@ -72,6 +71,7 @@ pub use thermal::Thermal;
 
 use crate::core::NavProperty;
 use crate::entity_link::EntityLink;
+use crate::pagination::Pages;
 use crate::schema::chassis::Chassis as ChassisSchema;
 use crate::schema::chassis_collection::ChassisCollection as ChassisCollectionSchema;
 use crate::Error;
@@ -86,7 +86,7 @@ pub type ChassisLink<B> = EntityLink<B, ChassisSchema>;
 /// Provides functions to access collection members.
 pub struct ChassisCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<ChassisCollectionSchema>,
+    collection: Pages<ChassisCollectionSchema>,
 }
 
 impl<B: Bmc> ChassisCollection<B> {
@@ -95,9 +95,9 @@ impl<B: Bmc> ChassisCollection<B> {
         root: &ServiceRoot<B>,
     ) -> Result<Option<Self>, Error<B>> {
         if let Some(collection_ref) = &root.root.chassis {
-            bmc.expand_property(collection_ref).await.map(Some)
+            bmc.expand_collection(collection_ref).await.map(Some)
         } else if bmc.quirks.bug_missing_root_nav_properties() {
-            bmc.expand_property(&NavProperty::new_reference(
+            bmc.expand_collection(&NavProperty::new_reference(
                 format!("{}/Chassis", root.root.odata_id).into(),
             ))
             .await
@@ -113,14 +113,14 @@ impl<B: Bmc> ChassisCollection<B> {
         })
     }
 
-    /// List all chassis avaiable in this BMC
+    /// List chassis from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching collection data fails.
+    /// Returns an error if a chassis cannot be fetched.
     pub async fn members(&self) -> Result<Vec<Chassis<B>>, Error<B>> {
         let mut chassis_members = Vec::new();
-        for chassis in &self.collection.members {
+        for chassis in self.collection.members() {
             chassis_members.push(Chassis::new(&self.bmc, chassis).await?);
         }
 

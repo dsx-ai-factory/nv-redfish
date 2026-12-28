@@ -15,6 +15,7 @@
 
 //! Serial interfaces of a manager, such as the one used for Serial over LAN.
 
+use crate::pagination::Pages;
 use crate::schema::serial_interface::SerialInterface as SerialInterfaceSchema;
 use crate::schema::serial_interface_collection::SerialInterfaceCollection as SerialInterfaceCollectionSchema;
 use crate::Error;
@@ -33,7 +34,7 @@ pub use crate::schema::serial_interface::SerialInterfaceUpdate;
 /// Provides functions to access collection members.
 pub struct SerialInterfaceCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<SerialInterfaceCollectionSchema>,
+    collection: Pages<SerialInterfaceCollectionSchema>,
 }
 
 impl<B: Bmc> SerialInterfaceCollection<B> {
@@ -42,7 +43,7 @@ impl<B: Bmc> SerialInterfaceCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<SerialInterfaceCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -56,7 +57,7 @@ impl<B: Bmc> SerialInterfaceCollection<B> {
     /// Returns an error if fetching a serial interface fails.
     pub async fn members(&self) -> Result<Vec<SerialInterface<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(SerialInterface::new(&self.bmc, m).await?);
         }
         Ok(members)

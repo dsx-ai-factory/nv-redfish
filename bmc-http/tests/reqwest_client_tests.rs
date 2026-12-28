@@ -1783,25 +1783,29 @@ mod reqwest_client_tests {
     }
 
     #[tokio::test]
-    async fn test_get_request_4xx_error() {
+    async fn get_error_omits_continuation_query() {
         let mock_server = MockServer::start().await;
-        let resource_path = "/redfish/v1/nonexistent";
+        let resource_path = "/redfish/v1/Systems";
 
         Mock::given(method("GET"))
             .and(path(resource_path))
+            .and(query_param("$skiptoken", "opaque-token"))
             .respond_with(ResponseTemplate::new(404))
             .expect(1)
             .mount(&mock_server)
             .await;
 
         let bmc = create_test_bmc(&mock_server);
-
-        let resource_id = create_odata_id(resource_path);
-        let result = bmc.get::<TestResource>(&resource_id).await;
-
-        assert!(result.is_err());
-        let error = result.unwrap_err();
-        assert!(matches!(error, BmcError::InvalidResponse { .. }));
+        let id = create_odata_id(&format!("{resource_path}?$skiptoken=opaque-token"));
+        let error = bmc.get::<TestResource>(&id).await.unwrap_err();
+        assert!(!format!("{error:?}").contains("opaque-token"));
+        assert!(!error.to_string().contains("opaque-token"));
+        let BmcError::InvalidResponse { url, status, .. } = error else {
+            panic!("expected invalid response");
+        };
+        assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+        assert_eq!(url.path(), resource_path);
+        assert_eq!(url.query(), None);
     }
 
     #[tokio::test]

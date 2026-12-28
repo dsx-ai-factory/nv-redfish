@@ -41,6 +41,7 @@ use crate::account::AccountConfig;
 use crate::account::AccountReply;
 use crate::account::ManagerAccountCreate;
 use crate::account::ManagerAccountUpdate;
+use crate::pagination::Pages;
 use crate::schema::account_service::MfaBypassUpdate;
 use crate::schema::manager_account::SnmpUserInfoUpdate;
 use crate::schema::manager_account_collection::ManagerAccountCollection;
@@ -56,7 +57,6 @@ use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::NavProperty;
 use nv_redfish_core::ODataId;
 use std::ops::RangeInclusive;
-use std::sync::Arc;
 
 /// Configuration for slot-defined user accounts.
 ///
@@ -88,7 +88,7 @@ pub struct Config {
 pub struct AccountCollection<B: Bmc> {
     config: Config,
     bmc: NvBmc<B>,
-    collection: Arc<ManagerAccountCollection>,
+    collection: Pages<ManagerAccountCollection>,
 }
 
 impl<B: Bmc> AccountCollection<B> {
@@ -110,7 +110,7 @@ impl<B: Bmc> AccountCollection<B> {
         collection_ref: &NavProperty<ManagerAccountCollection>,
         config: Config,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(collection_ref).await?;
+        let collection = bmc.expand_collection(collection_ref).await?;
         Ok(Self {
             config,
             bmc,
@@ -123,7 +123,7 @@ impl<B: Bmc> AccountCollection<B> {
     /// Typically `/redfish/v1/AccountService/Accounts`.
     #[must_use]
     pub fn odata_id(&self) -> &ODataId {
-        self.collection.as_ref().odata_id()
+        self.collection.first.odata_id()
     }
 
     /// Create a new account.
@@ -151,7 +151,7 @@ impl<B: Bmc> AccountCollection<B> {
             // later slots; known transport and server failures abort the scan.
             let mut candidates = Vec::new();
 
-            for nav in &self.collection.members {
+            for nav in self.collection.members() {
                 let account = match Account::new(&self.bmc, nav, &self.config.account).await {
                     Ok(account) => account,
                     Err(error) if Self::fixed_slot_read_error_is_skippable(&error) => continue,
@@ -229,7 +229,7 @@ impl<B: Bmc> AccountCollection<B> {
             Ok(self
                 .bmc
                 .as_ref()
-                .create::<_, AccountReply>(self.collection.odata_id(), &create)
+                .create::<_, AccountReply>(self.collection.first.odata_id(), &create)
                 .await
                 .map_err(Error::from)?
                 .try_map_entity(|reply| reply.into_account(&self.bmc))?
@@ -239,6 +239,7 @@ impl<B: Bmc> AccountCollection<B> {
         } else {
             Ok(self
                 .collection
+                .first
                 .create(self.bmc.as_ref(), &create)
                 .await
                 .map_err(Error::from)?
@@ -258,18 +259,18 @@ impl<B: Bmc> AccountCollection<B> {
     /// Returns an error if retrieving account data fails. This can
     /// occur if the account collection was not expanded.
     pub async fn all_accounts_data(&self) -> Result<Vec<Account<B>>, Error<B>> {
-        let mut result = Vec::with_capacity(self.collection.members.len());
+        let mut result = Vec::new();
         if self.config.fixed_slots.is_some() {
             // Disabled fixed slots are implementation details, not accounts
             // visible to callers.
-            for m in &self.collection.members {
+            for m in self.collection.members() {
                 let account = Account::new(&self.bmc, m, &self.config.account).await?;
                 if account.is_enabled() {
                     result.push(account);
                 }
             }
         } else {
-            for m in &self.collection.members {
+            for m in self.collection.members() {
                 result.push(Account::new(&self.bmc, m, &self.config.account).await?);
             }
         }

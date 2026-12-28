@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use crate::certificate::CertificateCollection;
+use crate::pagination::Pages;
 use crate::schema::secure_boot_database::SecureBootDatabase as SecureBootDatabaseSchema;
 use crate::schema::secure_boot_database_collection::SecureBootDatabaseCollection as SecureBootDatabaseCollectionSchema;
 use crate::Error;
@@ -33,7 +34,7 @@ pub use crate::schema::secure_boot_database::ResetKeysType as SecureBootDatabase
 /// Collection of UEFI Secure Boot databases.
 pub struct SecureBootDatabaseCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    data: Arc<SecureBootDatabaseCollectionSchema>,
+    data: Pages<SecureBootDatabaseCollectionSchema>,
 }
 
 impl<B: Bmc> SecureBootDatabaseCollection<B> {
@@ -41,13 +42,10 @@ impl<B: Bmc> SecureBootDatabaseCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<SecureBootDatabaseCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|data| Self {
-                bmc: bmc.clone(),
-                data,
-            })
+        bmc.get_collection(nav).await.map(|data| Self {
+            bmc: bmc.clone(),
+            data,
+        })
     }
 
     /// List the databases in this collection.
@@ -56,17 +54,17 @@ impl<B: Bmc> SecureBootDatabaseCollection<B> {
     ///
     /// Returns an error if fetching a database fails.
     pub async fn members(&self) -> Result<Vec<SecureBootDatabase<B>>, Error<B>> {
-        let mut members = Vec::with_capacity(self.data.members.len());
-        for member in &self.data.members {
+        let mut members = Vec::new();
+        for member in self.data.members() {
             members.push(SecureBootDatabase::new(&self.bmc, member).await?);
         }
         Ok(members)
     }
 
-    /// Get the raw schema data for this collection.
+    /// Return the first collection page. Use [`Self::members`] for all pages.
     #[must_use]
     pub fn raw(&self) -> Arc<SecureBootDatabaseCollectionSchema> {
-        self.data.clone()
+        self.data.first.clone()
     }
 }
 

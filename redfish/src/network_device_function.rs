@@ -16,6 +16,7 @@
 //! Network device functions.
 
 use crate::mac_address::MacAddress;
+use crate::pagination::Pages;
 use crate::schema::network_device_function::NetworkDeviceFunction as NetworkDeviceFunctionSchema;
 use crate::schema::network_device_function_collection::NetworkDeviceFunctionCollection as NetworkDeviceFunctionCollectionSchema;
 use crate::Error;
@@ -30,30 +31,29 @@ use std::sync::Arc;
 /// Provides functions to access collection members.
 pub struct NetworkDeviceFunctionCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<NetworkDeviceFunctionCollectionSchema>,
+    collection: Pages<NetworkDeviceFunctionCollectionSchema>,
 }
 
 impl<B: Bmc> NetworkDeviceFunctionCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<NetworkDeviceFunctionCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List network device functions from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching a network device function fails.
     pub async fn members(&self) -> Result<Vec<NetworkDeviceFunction<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(NetworkDeviceFunction::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -69,7 +69,6 @@ pub struct NetworkDeviceFunction<B: Bmc> {
 }
 
 impl<B: Bmc> NetworkDeviceFunction<B> {
-    /// Create a new log service handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<NetworkDeviceFunctionSchema>,

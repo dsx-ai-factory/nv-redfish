@@ -26,6 +26,7 @@ use nv_redfish::computer_system::ComputerSystemUpdate;
 use nv_redfish::computer_system::SecureBootUpdate;
 use nv_redfish::computer_system::SystemCollection;
 use nv_redfish::resource::ResetType;
+use nv_redfish::Error;
 use nv_redfish::ServiceRoot;
 use nv_redfish_core::ModificationResponse;
 use nv_redfish_core::ODataId;
@@ -811,20 +812,98 @@ async fn null_collection_member_test() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
+fn system_page(ids: &ComputerSystemIds, members: &[Value], next: Option<&str>) -> Value {
+    json!({
+        ODATA_ID: &ids.systems_id,
+        ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
+        "Name": "Computer System Collection",
+        "Members": members,
+        "Members@odata.nextLink": next
+    })
+}
+
+#[test]
+async fn systems_follow_empty_pages_and_reuse_expanded_members() -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = computer_system_ids();
+    let root = expect_service_root(bmc.clone(), &ids, "NVIDIA").await?;
+    let second = format!("{}?$skip=1", ids.systems_id);
+    let last = format!("{}?$skip=2", ids.systems_id);
+    let mut first = system_page(&ids, &[computer_system(&ids, json!({}))], Some(&second));
+    first["Members@odata.count"] = json!(1);
+    bmc.expect(Expect::expand(&ids.systems_id, first));
+    bmc.expect(Expect::get(&second, system_page(&ids, &[], Some(&last))));
+    bmc.expect(Expect::get(
+        &last,
+        system_page(&ids, &system_references(&ids)[1..], None),
+    ));
+    let systems = root.systems().await?.unwrap();
+    assert_eq!(systems.member_links().len(), 2);
+    let id = second_system_id(&ids);
+    bmc.expect(Expect::get(
+        &id,
+        computer_system(&ids, json!({ODATA_ID: &id, "Id": "System-2"})),
+    ));
+    let members = systems.members().await?;
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0].raw().id, "System-1");
+    assert_eq!(members[1].raw().id, "System-2");
+    Ok(())
+}
+
+#[test]
+async fn system_links_reject_invalid_continuations() -> Result<(), Box<dyn StdError>> {
+    let ids = computer_system_ids();
+    for next in [
+        &ids.systems_id[..],
+        "?",
+        "//example.invalid/path",
+        "https://example.invalid/path",
+        "/path#fragment",
+    ] {
+        let bmc = Arc::new(Bmc::default());
+        let root = expect_service_root(bmc.clone(), &ids, "NVIDIA").await?;
+        bmc.expect(Expect::get(
+            &ids.systems_id,
+            system_page(&ids, &system_references(&ids), Some(next)),
+        ));
+        assert!(matches!(root.system_links().await, Err(Error::Json(_))));
+    }
+    Ok(())
+}
+
+#[test]
+async fn system_links_fail_instead_of_returning_a_partial_collection(
+) -> Result<(), Box<dyn StdError>> {
+    let ids = computer_system_ids();
+    let next = format!("{}?$skip=1", ids.systems_id);
+    let mut wrong_type = system_page(&ids, &[], None);
+    wrong_type[ODATA_TYPE] = json!("#ChassisCollection.ChassisCollection");
+    for response in [wrong_type, system_page(&ids, &[], Some(&next))] {
+        let bmc = Arc::new(Bmc::default());
+        let root = expect_service_root(bmc.clone(), &ids, "NVIDIA").await?;
+        bmc.expect(Expect::get(
+            &ids.systems_id,
+            system_page(&ids, &system_references(&ids), Some(&next)),
+        ));
+        bmc.expect(Expect::get(&next, response));
+        assert!(matches!(root.system_links().await, Err(Error::Json(_))));
+    }
+    Ok(())
+}
+
 #[test]
 async fn system_links_preserve_child_expand() -> Result<(), Box<dyn StdError>> {
     let bmc = Arc::new(Bmc::default());
     let ids = computer_system_ids();
     let service_root = expect_service_root(bmc.clone(), &ids, "NVIDIA").await?;
+    let next = format!("{}?$skip=1", ids.systems_id);
+    let refs = system_references(&ids);
     bmc.expect(Expect::get(
         &ids.systems_id,
-        json!({
-            ODATA_ID: &ids.systems_id,
-            ODATA_TYPE: &SYSTEM_COLLECTION_DATA_TYPE,
-            "Name": "Computer System Collection",
-            "Members": system_references(&ids)
-        }),
+        system_page(&ids, &refs[..1], Some(&next)),
     ));
+    bmc.expect(Expect::get(&next, system_page(&ids, &refs[1..], None)));
     let links = service_root.system_links().await?.unwrap();
     let boot_options_id = format!("{}/BootOptions", ids.system_id);
     expect_second_system_broken(
@@ -1090,19 +1169,18 @@ async fn viking_with_garbage_in_computer_systems() -> Result<(), Box<dyn StdErro
     let hgx_id = format!("{}/HGX_Baseboard_0", ids.systems_id);
     let garbage_id = format!("{}/HGX_Baseboard_0/LogServices/FDR", ids.systems_id);
 
-    let collection = json!({
-        ODATA_ID: &ids.systems_id,
-        ODATA_TYPE: SYSTEM_COLLECTION_DATA_TYPE,
-        "Id": resource_name(&ids.systems_id),
-        "Name": "Systems Collection",
-        "Members": [
-            { ODATA_ID: &dgx_id },
-            { ODATA_ID: &garbage_id },
-            { ODATA_ID: &hgx_id },
-        ]
-    });
-
-    bmc.expect(Expect::get(&ids.systems_id, &collection));
+    let next = format!("{}?$skip=1", ids.systems_id);
+    let first = system_page(&ids, &[json!({ ODATA_ID: &dgx_id })], Some(&next));
+    let second = system_page(
+        &ids,
+        &[
+            json!({ ODATA_ID: &garbage_id }),
+            json!({ ODATA_ID: &hgx_id }),
+        ],
+        None,
+    );
+    bmc.expect(Expect::get(&ids.systems_id, &first));
+    bmc.expect(Expect::get(&next, &second));
     let links = service_root.system_links().await?.unwrap();
     let link_ids: Vec<_> = links
         .iter()
@@ -1110,7 +1188,8 @@ async fn viking_with_garbage_in_computer_systems() -> Result<(), Box<dyn StdErro
         .collect();
     assert_eq!(link_ids, [dgx_id.clone(), hgx_id.clone()]);
 
-    bmc.expect(Expect::get(&ids.systems_id, &collection));
+    bmc.expect(Expect::get(&ids.systems_id, &first));
+    bmc.expect(Expect::get(&next, &second));
     let systems = service_root.systems().await?.unwrap();
     bmc.expect(Expect::get(
         &dgx_id,

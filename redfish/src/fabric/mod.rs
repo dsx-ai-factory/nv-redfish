@@ -22,12 +22,12 @@ mod item;
 mod switch;
 
 use crate::core::NavProperty;
+use crate::pagination::Pages;
 use crate::schema::fabric_collection::FabricCollection as FabricCollectionSchema;
 use crate::Error;
 use crate::NvBmc;
 use crate::ServiceRoot;
 use nv_redfish_core::Bmc;
-use std::sync::Arc;
 
 #[doc(inline)]
 pub use item::Fabric;
@@ -48,7 +48,7 @@ pub use crate::schema::protocol::Protocol;
 /// Provides functions to access collection members.
 pub struct FabricCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<FabricCollectionSchema>,
+    collection: Pages<FabricCollectionSchema>,
 }
 
 impl<B: Bmc> FabricCollection<B> {
@@ -60,7 +60,7 @@ impl<B: Bmc> FabricCollection<B> {
         let Some(collection_ref) = &root.root.fabrics else {
             return Ok(None);
         };
-        let collection = bmc.expand_property(collection_ref).await?;
+        let collection = bmc.expand_collection(collection_ref).await?;
         Ok(Some(Self {
             bmc: bmc.clone(),
             collection,
@@ -74,7 +74,7 @@ impl<B: Bmc> FabricCollection<B> {
     /// Returns an error if fetching fabric data fails.
     pub async fn members(&self) -> Result<Vec<Fabric<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(Fabric::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -87,8 +87,7 @@ impl<B: Bmc> FabricCollection<B> {
     #[must_use]
     pub fn member_links(&self) -> Vec<FabricLink<B>> {
         self.collection
-            .members
-            .iter()
+            .members()
             .map(|member| {
                 FabricLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
             })

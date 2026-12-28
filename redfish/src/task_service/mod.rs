@@ -70,13 +70,14 @@ impl<B: Bmc> TaskCollection<B> {
     ///
     /// Returns an error if the collection cannot be fetched.
     pub async fn member_links(&self) -> Result<Vec<TaskLink<B>>, Error<B>> {
-        let collection = NavProperty::<TaskCollectionSchema>::new_reference(self.id.clone())
-            .get(self.bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
+        let collection = self
+            .bmc
+            .get_collection(&NavProperty::<TaskCollectionSchema>::new_reference(
+                self.id.clone(),
+            ))
+            .await?;
         Ok(collection
-            .members
-            .iter()
+            .members()
             .map(|task| EntityLink::new(&self.bmc, NavProperty::new_reference(task.id().clone())))
             .collect())
     }

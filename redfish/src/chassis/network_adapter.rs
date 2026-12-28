@@ -20,6 +20,7 @@ use crate::hardware_id::Manufacturer as HardwareIdManufacturer;
 use crate::hardware_id::Model as HardwareIdModel;
 use crate::hardware_id::PartNumber as HardwareIdPartNumber;
 use crate::hardware_id::SerialNumber as HardwareIdSerialNumber;
+use crate::pagination::Pages;
 use crate::schema::network_adapter::NetworkAdapter as NetworkAdapterSchema;
 use crate::schema::network_adapter_collection::NetworkAdapterCollection as NetworkAdapterCollectionSchema;
 use crate::Error;
@@ -45,30 +46,29 @@ use crate::port::PortCollection;
 /// Provides functions to access collection members.
 pub struct NetworkAdapterCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<NetworkAdapterCollectionSchema>,
+    collection: Pages<NetworkAdapterCollectionSchema>,
 }
 
 impl<B: Bmc> NetworkAdapterCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<NetworkAdapterCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List network adapters from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching a network adapter fails.
     pub async fn members(&self) -> Result<Vec<NetworkAdapter<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(NetworkAdapter::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -100,7 +100,6 @@ pub struct NetworkAdapter<B: Bmc> {
 }
 
 impl<B: Bmc> NetworkAdapter<B> {
-    /// Create a new log service handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<NetworkAdapterSchema>,

@@ -262,15 +262,17 @@ async fn liteon_location_indicator_active_is_patched_on_standard_fetch(
                     payload["LocationIndicatorActive"] = indicator;
                 }
                 expect_power_subsystem(bmc.clone(), &ids);
-                expect_psu_members(
-                    &bmc,
-                    &ids,
-                    vec![if expanded {
-                        payload.clone()
-                    } else {
-                        json!({ ODATA_ID: &psu_id })
-                    }],
-                );
+                // Exercise both inline and referenced repairs on a continuation.
+                let next = format!("{}?$skip=1", ids.psu_collection_id);
+                let mut first = psu_page(&ids, vec![]);
+                first["Members@odata.nextLink"] = json!(&next);
+                bmc.expect(Expect::get(&ids.psu_collection_id, first));
+                let member = if expanded {
+                    payload.clone()
+                } else {
+                    json!({ ODATA_ID: &psu_id })
+                };
+                bmc.expect(Expect::get(&next, psu_page(&ids, vec![member])));
                 if !expanded {
                     bmc.expect(Expect::get(&psu_id, payload));
                 }
@@ -551,14 +553,15 @@ fn expect_psu_collection(bmc: Arc<Bmc>, ids: &Ids, psu_ids: Vec<String>) {
 }
 
 fn expect_psu_members(bmc: &Bmc, ids: &Ids, members: Vec<Value>) {
-    bmc.expect(Expect::get(
-        &ids.psu_collection_id,
-        json!({
-            ODATA_ID: &ids.psu_collection_id,
-            ODATA_TYPE: PSU_COLLECTION_DATA_TYPE,
-            "Id": "PowerSupplies",
-            "Name": "Power Supply Collection",
-            "Members": members
-        }),
-    ));
+    bmc.expect(Expect::get(&ids.psu_collection_id, psu_page(ids, members)));
+}
+
+fn psu_page(ids: &Ids, members: Vec<Value>) -> Value {
+    json!({
+        ODATA_ID: &ids.psu_collection_id,
+        ODATA_TYPE: PSU_COLLECTION_DATA_TYPE,
+        "Id": "PowerSupplies",
+        "Name": "Power Supply Collection",
+        "Members": members
+    })
 }

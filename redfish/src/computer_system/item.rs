@@ -405,10 +405,10 @@ impl<B: Bmc> ComputerSystem<B> {
     #[cfg(feature = "processors")]
     pub async fn processors(&self) -> Result<Option<Vec<Processor<B>>>, Error<B>> {
         if let Some(processors_ref) = &self.data.processors {
-            let processors_collection = self.bmc.expand_property(processors_ref).await?;
+            let processors_collection = self.bmc.expand_collection(processors_ref).await?;
 
             let mut processors = Vec::new();
-            for m in &processors_collection.members {
+            for m in processors_collection.members() {
                 processors.push(Processor::new(&self.bmc, m).await?);
             }
 
@@ -434,7 +434,7 @@ impl<B: Bmc> ComputerSystem<B> {
         }
     }
 
-    /// Get storage controller links associated with this system.
+    /// Get storage links from all collection pages for this system.
     ///
     /// Reads the storage collection without `$expand`, so reference-only
     /// members are not fetched until requested. Embedded members returned in
@@ -486,10 +486,10 @@ impl<B: Bmc> ComputerSystem<B> {
     #[cfg(feature = "memory")]
     pub async fn memory_modules(&self) -> Result<Option<Vec<Memory<B>>>, Error<B>> {
         if let Some(memory_ref) = &self.data.memory {
-            let memory_collection = self.bmc.expand_property(memory_ref).await?;
+            let memory_collection = self.bmc.expand_collection(memory_ref).await?;
 
             let mut memory_modules = Vec::new();
-            for m in &memory_collection.members {
+            for m in memory_collection.members() {
                 memory_modules.push(Memory::new(&self.bmc, m).await?);
             }
 
@@ -509,14 +509,11 @@ impl<B: Bmc> ComputerSystem<B> {
     #[cfg(feature = "log-services")]
     pub async fn log_services(&self) -> Result<Option<Vec<LogService<B>>>, Error<B>> {
         if let Some(log_services_ref) = &self.data.log_services {
-            let log_services_collection = log_services_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let log_services_collection = self.bmc.get_collection(log_services_ref).await?;
 
             let manufacturer = self.data.manufacturer.as_ref().and_then(Option::as_deref);
             let mut log_services = Vec::new();
-            for m in &log_services_collection.members {
+            for m in log_services_collection.members() {
                 log_services.push(LogService::new(&self.bmc, m, manufacturer).await?);
             }
 
