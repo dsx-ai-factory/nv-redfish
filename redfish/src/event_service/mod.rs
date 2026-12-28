@@ -140,8 +140,9 @@ impl<B: Bmc> EventService<B> {
         self.data.clone()
     }
 
-    /// List the `EventDestination`s in `Subscriptions`; empty if the service
-    /// doesn't advertise it.
+    /// List destinations on the first page of `Subscriptions`.
+    ///
+    /// Returns an empty list when the service omits `Subscriptions`.
     ///
     /// Results retain collection order. An absent `SubscriptionType` defaults to
     /// `RedfishEvent`; an explicit `null` remains `None`.

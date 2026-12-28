@@ -87,13 +87,13 @@ impl<B: Bmc> LogService<B> {
         self.incomplete_entry_reads
     }
 
-    /// List all log entries.
+    /// Read the first page of log entries.
+    ///
+    /// Returns `Ok(None)` when the log service has no entries collection.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - The log service does not have a log entries collection
-    /// - Fetching log entries data fails
+    /// Returns an error if the collection or an entry cannot be read.
     pub async fn entries(&self) -> Result<Option<Vec<Arc<LogEntry>>>, Error<B>> {
         if let Some(entries_ref) = &self.data.entries {
             let entries_collection = self.bmc.expand_property(entries_ref).await?;
@@ -105,13 +105,13 @@ impl<B: Bmc> LogService<B> {
         }
     }
 
-    /// Filter log entries using `OData` filter query.
+    /// Read the first page of log entries matching the OData filter.
+    ///
+    /// Returns `Ok(None)` when the log service has no entries collection.
     ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - The log service does not have a log entries collection
-    /// - Filtering log entries data fails
+    /// Returns an error if the filtered collection or an entry cannot be read.
     pub async fn filter_entries(
         &self,
         filter: nv_redfish_core::FilterQuery,

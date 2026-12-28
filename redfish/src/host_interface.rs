@@ -16,6 +16,7 @@
 //! Host interfaces
 //!
 
+use crate::pagination::Pages;
 use crate::schema::host_interface::HostInterface as HostInterfaceSchema;
 use crate::schema::host_interface_collection::HostInterfaceCollection as HostInterfaceCollectionSchema;
 use crate::Error;
@@ -34,30 +35,29 @@ pub use crate::schema::host_interface::HostInterfaceUpdate;
 /// Provides functions to access collection members.
 pub struct HostInterfaceCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<HostInterfaceCollectionSchema>,
+    collection: Pages<HostInterfaceCollectionSchema>,
 }
 
 impl<B: Bmc> HostInterfaceCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<HostInterfaceCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List host interfaces from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching a host interface fails.
     pub async fn members(&self) -> Result<Vec<HostInterface<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(HostInterface::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -73,7 +73,6 @@ pub struct HostInterface<B: Bmc> {
 }
 
 impl<B: Bmc> HostInterface<B> {
-    /// Create a new log service handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<HostInterfaceSchema>,

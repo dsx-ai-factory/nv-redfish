@@ -19,8 +19,6 @@ use crate::hardware_id::Manufacturer as HardwareIdManufacturer;
 use crate::hardware_id::Model as HardwareIdModel;
 use crate::hardware_id::PartNumber as HardwareIdPartNumber;
 use crate::hardware_id::SerialNumber as HardwareIdSerialNumber;
-#[cfg(feature = "power-supplies")]
-use crate::patch_support::ReadPatchFn;
 use crate::resource::ResetType;
 use crate::schema::chassis::Chassis as ChassisSchema;
 #[doc(inline)]
@@ -62,8 +60,6 @@ use crate::oem::nvidia::NvidiaCbcChassis;
 use crate::oem::nvidia::NvidiaChassis;
 #[cfg(feature = "oem-nvidia")]
 use crate::oem::nvidia::NvidiaChassisActions;
-#[cfg(feature = "power-supplies")]
-use crate::patch_support::CollectionWithPatch as _;
 #[cfg(feature = "pcie-devices")]
 use crate::pcie_device::PcieDeviceCollection;
 #[cfg(feature = "sensors")]
@@ -232,17 +228,9 @@ impl<B: Bmc> Chassis<B> {
                 let repair = self.bmc.quirks.power_supply_location_indicator_repair(
                     self.data.manufacturer.as_ref().and_then(Option::as_deref),
                 );
-                let read_patch_fn = repair.map(|repair| Arc::new(repair) as ReadPatchFn);
-                let supplies = &PowerSupply::<B>::expand_collection(
-                    &self.bmc,
-                    supplies,
-                    read_patch_fn.as_ref(),
-                    None,
-                )
-                .await?
-                .members;
-                let mut power_supplies = Vec::with_capacity(supplies.len());
-                for power_supply in supplies {
+                let supplies = self.bmc.expand_members(supplies, None, repair).await?;
+                let mut power_supplies = Vec::new();
+                for power_supply in supplies.iter() {
                     power_supplies.push(PowerSupply::new(&self.bmc, power_supply, repair).await?);
                 }
                 return Ok(power_supplies);
@@ -252,7 +240,7 @@ impl<B: Bmc> Chassis<B> {
         Ok(Vec::new())
     }
 
-    /// Get LiteOn OEM power supplies from this chassis.
+    /// Get Lite-On OEM power supply links from the first collection page.
     ///
     /// # Errors
     ///
@@ -351,14 +339,11 @@ impl<B: Bmc> Chassis<B> {
     #[cfg(feature = "log-services")]
     pub async fn log_services(&self) -> Result<Option<Vec<LogService<B>>>, Error<B>> {
         if let Some(log_services_ref) = &self.data.log_services {
-            let log_services_collection = log_services_ref
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let log_services_collection = self.bmc.get_collection(log_services_ref).await?;
 
             let manufacturer = self.data.manufacturer.as_ref().and_then(Option::as_deref);
             let mut log_services = Vec::new();
-            for m in &log_services_collection.members {
+            for m in log_services_collection.members() {
                 log_services.push(LogService::new(&self.bmc, m, manufacturer).await?);
             }
 
@@ -416,10 +401,9 @@ impl<B: Bmc> Chassis<B> {
         metrics.power_limit_control().await
     }
 
-    /// Get the sensors collection for this chassis.
+    /// Read sensor links from all pages without fetching individual sensors.
     ///
-    /// Returns all available sensors associated with the chassis, and `Ok(None)`
-    /// when the sensors link is absent.
+    /// Returns `Ok(None)` when the sensors link is absent.
     ///
     /// # Errors
     ///
@@ -427,12 +411,9 @@ impl<B: Bmc> Chassis<B> {
     #[cfg(feature = "sensors")]
     pub async fn sensor_links(&self) -> Result<Option<Vec<SensorLink<B>>>, Error<B>> {
         if let Some(sensors_collection) = &self.data.sensors {
-            let sc = sensors_collection
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
-            let mut sensor_data = Vec::with_capacity(sc.members.len());
-            for sensor in &sc.members {
+            let sc = self.bmc.get_collection(sensors_collection).await?;
+            let mut sensor_data = Vec::new();
+            for sensor in sc.members() {
                 sensor_data.push(SensorLink::new(
                     &self.bmc,
                     NavProperty::<SchemaSensor>::new_reference(sensor.id().clone()),

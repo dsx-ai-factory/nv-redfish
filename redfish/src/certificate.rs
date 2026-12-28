@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use crate::pagination::Pages;
 use crate::schema::certificate::Certificate as CertificateSchema;
 use crate::schema::certificate_collection::CertificateCollection as CertificateCollectionSchema;
 use crate::Error;
@@ -64,7 +65,7 @@ impl Certificate {
 /// Collection of standard Redfish certificates.
 pub struct CertificateCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    data: Arc<CertificateCollectionSchema>,
+    data: Pages<CertificateCollectionSchema>,
 }
 
 impl<B: Bmc> CertificateCollection<B> {
@@ -74,13 +75,10 @@ impl<B: Bmc> CertificateCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<CertificateCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|data| Self {
-                bmc: bmc.clone(),
-                data,
-            })
+        bmc.get_collection(nav).await.map(|data| Self {
+            bmc: bmc.clone(),
+            data,
+        })
     }
 
     /// List the certificates in this collection.
@@ -89,8 +87,8 @@ impl<B: Bmc> CertificateCollection<B> {
     ///
     /// Returns an error if fetching a certificate fails.
     pub async fn members(&self) -> Result<Vec<Certificate>, Error<B>> {
-        let mut members = Vec::with_capacity(self.data.members.len());
-        for member in &self.data.members {
+        let mut members = Vec::new();
+        for member in self.data.members() {
             members.push(Certificate::from_nav(&self.bmc, member).await?);
         }
         Ok(members)
@@ -107,16 +105,16 @@ impl<B: Bmc> CertificateCollection<B> {
     ) -> Result<ModificationResponse<Certificate>, Error<B>> {
         self.bmc
             .as_ref()
-            .create::<_, NavProperty<CertificateSchema>>(self.data.odata_id(), create)
+            .create::<_, NavProperty<CertificateSchema>>(self.data.first.odata_id(), create)
             .await
             .map_err(Error::from)?
             .try_map_entity_async(|nav| async move { Certificate::from_nav(&self.bmc, &nav).await })
             .await
     }
 
-    /// Get the raw schema data for this collection.
+    /// Return the first collection page. Use [`Self::members`] for all pages.
     #[must_use]
     pub fn raw(&self) -> Arc<CertificateCollectionSchema> {
-        self.data.clone()
+        self.data.first.clone()
     }
 }

@@ -13,6 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::pagination::Pages;
 use crate::schema::software_inventory::SoftwareInventory as SoftwareInventorySchema;
 use crate::schema::software_inventory_collection::SoftwareInventoryCollection as SoftwareInventoryCollectionSchema;
 use crate::Error;
@@ -99,7 +100,7 @@ impl<B: Bmc> SoftwareInventory<B> {
 
 pub struct SoftwareInventoryCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<SoftwareInventoryCollectionSchema>,
+    collection: Pages<SoftwareInventoryCollectionSchema>,
 }
 
 impl<B: Bmc> SoftwareInventoryCollection<B> {
@@ -107,7 +108,7 @@ impl<B: Bmc> SoftwareInventoryCollection<B> {
         bmc: &NvBmc<B>,
         collection_ref: &NavProperty<SoftwareInventoryCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(collection_ref).await?;
+        let collection = bmc.expand_collection(collection_ref).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -116,7 +117,7 @@ impl<B: Bmc> SoftwareInventoryCollection<B> {
 
     pub(crate) async fn members(&self) -> Result<Vec<SoftwareInventory<B>>, Error<B>> {
         let mut items = Vec::new();
-        for nav in &self.collection.members {
+        for nav in self.collection.members() {
             items.push(SoftwareInventory::new(&self.bmc, nav).await?);
         }
         Ok(items)

@@ -79,8 +79,7 @@ impl<B: Bmc> LenovoBootManagerCollection<B> {
 
     /// Fetch one advertised boot-order category.
     ///
-    /// Returns `Ok(None)` when the collection does not advertise the selected
-    /// category.
+    /// Returns `Ok(None)` if the selected category is absent from the first page.
     ///
     /// # Errors
     ///
@@ -100,7 +99,7 @@ impl<B: Bmc> LenovoBootManagerCollection<B> {
         }
     }
 
-    /// Fetch all boot-order resources advertised by this collection.
+    /// Fetch the boot-order resources on the first collection page.
     ///
     /// # Errors
     ///
@@ -116,7 +115,7 @@ impl<B: Bmc> LenovoBootManagerCollection<B> {
         Ok(result)
     }
 
-    /// Get the raw Lenovo boot manager collection schema.
+    /// Return the first page of the Lenovo boot manager collection.
     #[must_use]
     pub fn raw(&self) -> Arc<LenovoBootManagerCollectionSchema> {
         self.data.clone()

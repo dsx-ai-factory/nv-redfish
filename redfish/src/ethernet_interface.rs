@@ -17,6 +17,7 @@
 //!
 
 use crate::mac_address::MacAddress;
+use crate::pagination::Pages;
 use crate::schema::ethernet_interface::EthernetInterface as EthernetInterfaceSchema;
 use crate::schema::ethernet_interface_collection::EthernetInterfaceCollection as EthernetInterfaceCollectionSchema;
 use crate::Error;
@@ -36,30 +37,29 @@ pub use crate::schema::ethernet_interface::{EthernetInterfaceUpdate, LinkStatus}
 /// Provides functions to access collection members.
 pub struct EthernetInterfaceCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<EthernetInterfaceCollectionSchema>,
+    collection: Pages<EthernetInterfaceCollectionSchema>,
 }
 
 impl<B: Bmc> EthernetInterfaceCollection<B> {
-    /// Create a new manager collection handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<EthernetInterfaceCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
         })
     }
 
-    /// List all managers available in this BMC.
+    /// List Ethernet interfaces from all pages in service order.
     ///
     /// # Errors
     ///
-    /// Returns an error if fetching manager data fails.
+    /// Returns an error if fetching an Ethernet interface fails.
     pub async fn members(&self) -> Result<Vec<EthernetInterface<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(EthernetInterface::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -87,7 +87,6 @@ pub struct EthernetInterface<B: Bmc> {
 }
 
 impl<B: Bmc> EthernetInterface<B> {
-    /// Create a new log service handle.
     pub(crate) async fn new(
         bmc: &NvBmc<B>,
         nav: &NavProperty<EthernetInterfaceSchema>,

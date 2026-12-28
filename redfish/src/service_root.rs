@@ -38,8 +38,6 @@ use crate::chassis::ChassisLink;
 #[cfg(feature = "component-integrity")]
 use crate::component_integrity::ComponentIntegrityCollection;
 #[cfg(feature = "computer-systems")]
-use crate::computer_system::get_system_collection;
-#[cfg(feature = "computer-systems")]
 use crate::computer_system::ComputerSystemLink;
 #[cfg(feature = "computer-systems")]
 use crate::computer_system::SystemCollection;
@@ -216,13 +214,13 @@ impl<B: Bmc> ServiceRoot<B> {
         AccountService::new(&self.bmc, self, config).await
     }
 
-    /// Get chassis collection in BMC
+    /// Read all pages of the chassis collection.
     ///
     /// Returns `Ok(None)` when the BMC does not expose Chassis.
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving chassis collection data fails.
+    /// Returns an error if any page of the chassis collection cannot be read.
     #[cfg(feature = "chassis")]
     pub async fn chassis(&self) -> Result<Option<ChassisCollection<B>>, Error<B>> {
         ChassisCollection::new(&self.bmc, self).await
@@ -242,24 +240,20 @@ impl<B: Bmc> ServiceRoot<B> {
         ComponentIntegrityCollection::new(&self.bmc, self).await
     }
 
-    /// Get chassis links
+    /// Read chassis links from all pages without fetching individual chassis.
     ///
     /// Returns `Ok(None)` when the BMC does not expose Chassis.
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving chassis collection data fails.
+    /// Returns an error if any page of the chassis collection cannot be read.
     #[cfg(feature = "chassis")]
     pub async fn chassis_links(&self) -> Result<Option<Vec<ChassisLink<B>>>, Error<B>> {
         if let Some(collection) = &self.root.chassis {
-            let collection = collection
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?;
+            let collection = self.bmc.get_collection(collection).await?;
             Ok(Some(
                 collection
-                    .members
-                    .iter()
+                    .members()
                     .map(|member| {
                         ChassisLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
                     })
@@ -270,52 +264,32 @@ impl<B: Bmc> ServiceRoot<B> {
         }
     }
 
-    /// Get computer system collection in BMC
+    /// Read all pages of the computer system collection.
     ///
     /// Returns `Ok(None)` when the BMC does not expose Systems.
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving system collection data fails.
+    /// Returns an error if any page of the system collection cannot be read.
     #[cfg(feature = "computer-systems")]
     pub async fn systems(&self) -> Result<Option<SystemCollection<B>>, Error<B>> {
         SystemCollection::new(&self.bmc, self).await
     }
 
-    /// Get computer system links
+    /// Read computer system links from all pages without requesting `$expand`.
     ///
-    /// Reads the system collection without `$expand` and defers individual
-    /// system requests until the links are used. Descendant requests use the
-    /// service root's `$expand` settings. Returns `Ok(None)` when the BMC
-    /// does not expose Systems.
+    /// Individual systems are fetched only when a link is upgraded.
+    /// Descendant requests use the service root's `$expand` settings.
+    /// Returns `Ok(None)` when the BMC does not expose Systems.
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving system collection data fails.
+    /// Returns an error if any page of the system collection cannot be read.
     #[cfg(feature = "computer-systems")]
     pub async fn system_links(&self) -> Result<Option<Vec<ComputerSystemLink<B>>>, Error<B>> {
-        let collection = if let Some(collection) = &self.root.systems {
-            get_system_collection(&self.bmc, collection).await?
-        } else if self.bmc.quirks.bug_missing_root_nav_properties() {
-            NavProperty::new_reference(format!("{}/Systems", self.root.odata_id).into())
-                .get(self.bmc.as_ref())
-                .await
-                .map_err(Error::from)?
-        } else {
-            return Ok(None);
-        };
-        Ok(Some(
-            collection
-                .members
-                .iter()
-                .map(|member| {
-                    ComputerSystemLink::new(
-                        &self.bmc,
-                        NavProperty::new_reference(member.id().clone()),
-                    )
-                })
-                .collect(),
-        ))
+        SystemCollection::new(&self.bmc.clone().restrict_expand(), self)
+            .await
+            .map(|systems| systems.map(|collection| collection.links_with(&self.bmc)))
     }
 
     /// Get fabric collection in BMC
@@ -402,13 +376,13 @@ impl<B: Bmc> ServiceRoot<B> {
         SessionService::new(&self.bmc, self).await
     }
 
-    /// Get manager collection in BMC
+    /// Read all pages of the manager collection.
     ///
     /// Returns `Ok(None)` when the BMC does not expose Managers.
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving manager collection data fails.
+    /// Returns an error if any page of the manager collection cannot be read.
     #[cfg(feature = "managers")]
     pub async fn managers(&self) -> Result<Option<ManagerCollection<B>>, Error<B>> {
         ManagerCollection::new(&self.bmc, self).await
@@ -432,7 +406,7 @@ impl<B: Bmc> ServiceRoot<B> {
     ///
     /// # Errors
     ///
-    /// Returns error if retrieving manager collection data fails.
+    /// Returns an error if parsing the HPE OEM extension fails.
     #[cfg(feature = "oem-hpe")]
     pub fn oem_hpe_ilo_service_ext(&self) -> Result<Option<HpeiLoServiceExt<B>>, Error<B>> {
         HpeiLoServiceExt::new(&self.root)

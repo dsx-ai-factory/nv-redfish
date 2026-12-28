@@ -21,6 +21,7 @@ use crate::certificate::Certificate;
 use crate::core::action::ActionTarget;
 use crate::core::Bmc;
 use crate::core::NavProperty;
+use crate::pagination::Pages;
 use crate::schema::component_integrity::ComponentIntegrity as ComponentIntegritySchema;
 use crate::schema::component_integrity::ComponentIntegritySPDMGetSignedMeasurementsAction;
 use crate::schema::component_integrity_collection::ComponentIntegrityCollection as ComponentIntegrityCollectionSchema;
@@ -38,7 +39,7 @@ pub use crate::schema::component_integrity::SpdmGetSignedMeasurementsResponse;
 /// Collection of standard Redfish component-integrity resources.
 pub struct ComponentIntegrityCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    data: Arc<ComponentIntegrityCollectionSchema>,
+    data: Pages<ComponentIntegrityCollectionSchema>,
 }
 
 impl<B: Bmc> ComponentIntegrityCollection<B> {
@@ -50,10 +51,7 @@ impl<B: Bmc> ComponentIntegrityCollection<B> {
         let Some(collection_ref) = &root.root.component_integrity else {
             return Ok(None);
         };
-        let data = collection_ref
-            .get(bmc.as_ref())
-            .await
-            .map_err(Error::from)?;
+        let data = bmc.get_collection(collection_ref).await?;
         Ok(Some(Self {
             bmc: bmc.clone(),
             data,
@@ -66,17 +64,17 @@ impl<B: Bmc> ComponentIntegrityCollection<B> {
     ///
     /// Returns an error if fetching a collection member fails.
     pub async fn members(&self) -> Result<Vec<ComponentIntegrity<B>>, Error<B>> {
-        let mut members = Vec::with_capacity(self.data.members.len());
-        for member in &self.data.members {
+        let mut members = Vec::new();
+        for member in self.data.members() {
             members.push(ComponentIntegrity::new(&self.bmc, member).await?);
         }
         Ok(members)
     }
 
-    /// Get the raw schema data for this collection.
+    /// Return the first collection page. Use [`Self::members`] for all pages.
     #[must_use]
     pub fn raw(&self) -> Arc<ComponentIntegrityCollectionSchema> {
-        self.data.clone()
+        self.data.first.clone()
     }
 }
 

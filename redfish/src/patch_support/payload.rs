@@ -26,39 +26,32 @@ use serde::Deserialize;
 pub struct Payload(JsonValue);
 
 impl Payload {
-    /// Apply function `f` to the payload and then try to deserialize to the
-    /// target type. A reference is not patched: it names a document, it is
-    /// not one.
-    pub(crate) fn to_target<T, B, F>(&self, f: F) -> Result<T, Error<B>>
+    /// Repair expanded documents here. References are repaired after the GET.
+    pub(crate) fn parse<T, B>(
+        &self,
+        repair: Option<fn(JsonValue) -> JsonValue>,
+    ) -> Result<T, Error<B>>
     where
         T: for<'de> Deserialize<'de>,
         B: Bmc,
-        F: FnOnce(JsonValue) -> JsonValue,
     {
-        let is_reference = self
-            .0
-            .as_object()
-            .is_some_and(|obj| obj.len() == 1 && obj.contains_key("@odata.id"));
-        if is_reference {
-            self.parse()
-        } else {
-            decode(f(self.0.clone())).map_err(Error::Decode)
+        let mut value = self.0.clone();
+        if let Some(repair) = repair {
+            let reference = value
+                .as_object()
+                .is_some_and(|obj| obj.len() == 1 && obj.contains_key("@odata.id"));
+            if !reference {
+                value = repair(value);
+            }
         }
+        decode(value).map_err(Error::Decode)
     }
 
-    pub(crate) fn parse<T, B>(&self) -> Result<T, Error<B>>
-    where
-        T: for<'de> Deserialize<'de>,
-        B: Bmc,
-    {
-        decode(self.0.clone()).map_err(Error::Decode)
-    }
-
-    /// Whether `f` keeps the member.
-    pub(crate) fn filter<F>(&self, f: F) -> bool
-    where
-        F: FnOnce(&JsonValue) -> bool,
-    {
-        f(&self.0)
+    /// Apply the platform's ID filter before decoding potentially invalid members.
+    pub(crate) fn matches_id(&self, keep: fn(&str) -> bool) -> bool {
+        self.0
+            .get("@odata.id")
+            .and_then(JsonValue::as_str)
+            .is_some_and(keep)
     }
 }

@@ -164,6 +164,16 @@ pub trait EntityTypeRef: Send + Sync + Sized {
     }
 }
 
+/// Internal contract between generated collection schemas and nv-redfish.
+#[doc(hidden)]
+pub trait CollectionPage: EntityTypeRef {
+    type Member: Send + Sync;
+
+    fn odata_type(&self) -> &str;
+    fn members(&self) -> &[Self::Member];
+    fn next_link(&self) -> Option<&ODataId>;
+}
+
 /// Defines entity types that support `$expand` via query parameters.
 pub trait Expandable: EntityTypeRef + for<'de> Deserialize<'de> + 'static {
     /// Expand the entity according to the provided query.

@@ -181,7 +181,7 @@ impl<B: Bmc> AccountService<B> {
 
     /// Get the accounts collection.
     ///
-    /// Uses `$expand` to retrieve members in a single request when supported.
+    /// Requests `$expand` when supported and follows any remaining collection pages.
     /// Creation, listing, and deletion use the immutable behavior selected by
     /// the [`AccountServiceConfig`] passed to
     /// [`ServiceRoot::account_service`](crate::ServiceRoot::account_service).

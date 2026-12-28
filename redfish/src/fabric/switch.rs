@@ -23,6 +23,7 @@ use crate::hardware_id::Manufacturer as HardwareIdManufacturer;
 use crate::hardware_id::Model as HardwareIdModel;
 use crate::hardware_id::PartNumber as HardwareIdPartNumber;
 use crate::hardware_id::SerialNumber as HardwareIdSerialNumber;
+use crate::pagination::Pages;
 use crate::resource::PowerState;
 use crate::schema::switch::Switch as SwitchSchema;
 use crate::schema::switch_collection::SwitchCollection as SwitchCollectionSchema;
@@ -83,7 +84,7 @@ pub type SwitchLink<B> = EntityLink<B, SwitchSchema>;
 /// Provides functions to access collection members.
 pub struct SwitchCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<SwitchCollectionSchema>,
+    collection: Pages<SwitchCollectionSchema>,
 }
 
 impl<B: Bmc> SwitchCollection<B> {
@@ -92,7 +93,7 @@ impl<B: Bmc> SwitchCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<SwitchCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -106,7 +107,7 @@ impl<B: Bmc> SwitchCollection<B> {
     /// Returns an error if fetching switch data fails.
     pub async fn members(&self) -> Result<Vec<Switch<B>>, Error<B>> {
         let mut members = Vec::new();
-        for m in &self.collection.members {
+        for m in self.collection.members() {
             members.push(Switch::new(&self.bmc, m).await?);
         }
         Ok(members)
@@ -119,8 +120,7 @@ impl<B: Bmc> SwitchCollection<B> {
     #[must_use]
     pub fn member_links(&self) -> Vec<SwitchLink<B>> {
         self.collection
-            .members
-            .iter()
+            .members()
             .map(|member| {
                 SwitchLink::new(&self.bmc, NavProperty::new_reference(member.id().clone()))
             })

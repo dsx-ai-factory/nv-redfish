@@ -15,19 +15,19 @@
 
 use super::Port;
 use super::PortLink;
+use crate::pagination::Pages;
 use crate::schema::port_collection::PortCollection as PortCollectionSchema;
 use crate::Error;
 use crate::NvBmc;
 use nv_redfish_core::Bmc;
 use nv_redfish_core::NavProperty;
-use std::sync::Arc;
 
 /// Network port collection.
 ///
 /// Provides functions to access collection members.
 pub struct PortCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<PortCollectionSchema>,
+    collection: Pages<PortCollectionSchema>,
 }
 
 impl<B: Bmc> PortCollection<B> {
@@ -35,7 +35,7 @@ impl<B: Bmc> PortCollection<B> {
         bmc: &NvBmc<B>,
         nav: &NavProperty<PortCollectionSchema>,
     ) -> Result<Self, Error<B>> {
-        let collection = bmc.expand_property(nav).await?;
+        let collection = bmc.expand_collection(nav).await?;
         Ok(Self {
             bmc: bmc.clone(),
             collection,
@@ -49,7 +49,7 @@ impl<B: Bmc> PortCollection<B> {
     /// Returns an error if fetching port data fails.
     pub async fn members(&self) -> Result<Vec<Port<B>>, Error<B>> {
         let mut members = Vec::new();
-        for member in &self.collection.members {
+        for member in self.collection.members() {
             members.push(Port::new(&self.bmc, member).await?);
         }
         Ok(members)
@@ -62,8 +62,7 @@ impl<B: Bmc> PortCollection<B> {
     #[must_use]
     pub fn member_links(&self) -> Vec<PortLink<B>> {
         self.collection
-            .members
-            .iter()
+            .members()
             .map(|member| PortLink::new(&self.bmc, NavProperty::new_reference(member.id().clone())))
             .collect()
     }

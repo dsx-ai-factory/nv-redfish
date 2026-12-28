@@ -40,6 +40,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "chassis")]
+use crate::pagination::Pages;
 use crate::schema::control::Control as ControlSchema;
 #[cfg(feature = "chassis")]
 use crate::schema::control_collection::ControlCollection as ControlCollectionSchema;
@@ -75,7 +77,7 @@ pub use crate::schema::control::SetPointType;
 #[cfg(feature = "chassis")]
 pub struct ControlCollection<B: Bmc> {
     bmc: NvBmc<B>,
-    collection: Arc<ControlCollectionSchema>,
+    collection: Pages<ControlCollectionSchema>,
 }
 
 #[cfg(feature = "chassis")]
@@ -85,19 +87,16 @@ impl<B: Bmc> ControlCollection<B> {
         nav: &NavProperty<ControlCollectionSchema>,
     ) -> Result<Self, Error<B>> {
         // Read the collection from the BMC so members can be fetched later.
-        nav.get(bmc.as_ref())
-            .await
-            .map_err(Error::from)
-            .map(|collection| Self {
-                bmc: bmc.clone(),
-                collection,
-            })
+        bmc.get_collection(nav).await.map(|collection| Self {
+            bmc: bmc.clone(),
+            collection,
+        })
     }
 
-    /// Get the raw control collection schema data.
+    /// Return the first collection page. Use [`Self::members`] for all pages.
     #[must_use]
     pub fn raw(&self) -> Arc<ControlCollectionSchema> {
-        self.collection.clone()
+        self.collection.first.clone()
     }
 
     /// List all controls in this collection.
@@ -106,9 +105,9 @@ impl<B: Bmc> ControlCollection<B> {
     ///
     /// Returns an error if fetching a control fails.
     pub async fn members(&self) -> Result<Vec<Control<B>>, Error<B>> {
-        let mut controls = Vec::with_capacity(self.collection.members.len());
+        let mut controls = Vec::new();
 
-        for control in &self.collection.members {
+        for control in self.collection.members() {
             controls.push(Control::new(&self.bmc, control).await?);
         }
 
