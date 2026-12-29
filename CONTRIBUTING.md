@@ -22,10 +22,10 @@
    git checkout -b feature/your-feature-name
    ```
 
-5. **Make your changes** and commit with sign-off:
+5. **Make your changes** and [commit with a signature and DCO sign-off](#signing-your-work).
    ```bash
    git add .
-   git commit -s -m "Your commit message"
+   git commit -s -S -m "Your commit message"
    ```
 6. **Push to your fork**:
    ```bash
@@ -49,19 +49,19 @@ In all cases, aim for consistency with the Redfish schema: plural means â€œmanyâ
 
 ## Signing Your Work
 
-We require that all contributors "sign-off" on their commits. This certifies that the contribution is your original work, or you have rights to submit it under the same license, or a compatible license.
+Every commit in a pull request must include both a DCO sign-off and a cryptographic signature.
 
-### How to Sign Off
+For AI-assisted commits, use your own Git identity and DCO sign-off. Do not list AI agents in `Co-authored-by` trailers.
 
-Any contribution which contains commits that are not signed-off will not be accepted.
+### Signing a Commit
 
-To sign off on a commit, use the `--signoff` (or `-s`) option when committing:
+The `-S` flag signs the commit with your configured GPG or SSH key. The `-s` (or `--signoff`) flag adds the DCO sign-off.
 
 ```bash
-git commit -s -m "Add cool feature"
+git commit -s -S -m "Add cool feature"
 ```
 
-This will append the following to your commit message:
+By signing off, you certify that you wrote the contribution or have the right to submit it under the project's license or a compatible license. Git appends a line like this to your commit message.
 
 ```
 Signed-off-by: Your Name <your@email.com>
@@ -110,14 +110,25 @@ By making a contribution to this project, I certify that:
 
 ### Amending Commits
 
-If you forgot to sign off on a commit:
+If a commit is missing a sign-off or signature, amend it or rebase to add both.
+
+Both operations rewrite history. If you already pushed the commits, first run
+`git fetch origin` and check `git log HEAD..origin/feature/your-feature-name`.
+Review and incorporate any commits it lists before continuing.
 
 ```bash
 # For the last commit
-git commit --amend --signoff
+git commit --amend -s -S --no-edit
 
 # For multiple commits
-git rebase --signoff HEAD~3  # Last 3 commits
+git rebase --signoff --gpg-sign HEAD~3  # Last 3 commits
+```
+
+If you rewrote commits already on your fork, update the existing pull request
+by pushing to the same branch with `--force-with-lease`.
+
+```bash
+git push --force-with-lease origin feature/your-feature-name
 ```
 
 ## Review Process
