@@ -451,6 +451,80 @@ async fn ami_b300_disables_expand_for_chassis_collection() -> Result<(), Box<dyn
 }
 
 #[test]
+async fn ami_compal_b300_disables_expand_for_chassis_collection() -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = ids();
+    bmc.expect(Expect::get(
+        &ids.root_id,
+        ami_service_root(
+            &ids.root_id,
+            "1.15.1",
+            Some("13.03"),
+            json!({
+                "Chassis": { ODATA_ID: &ids.chassis_collection_id }
+            }),
+        ),
+    ));
+    let root = ServiceRoot::new(bmc.clone()).await?;
+    expect_chassis_collection(bmc.clone(), &ids);
+
+    let collection = root.chassis().await?.unwrap();
+    expect_chassis_get(bmc.clone(), &ids, valid_chassis_payload(&ids));
+    let members = collection.members().await?;
+    assert_eq!(members.len(), 1);
+
+    Ok(())
+}
+
+#[test]
+async fn ami_compal_b300_expand_reply_fails_to_decode_without_the_quirk(
+) -> Result<(), Box<dyn StdError>> {
+    let bmc = Arc::new(Bmc::default());
+    let ids = ids();
+    let root = expect_generic_ami_service_root(
+        bmc.clone(),
+        &ids,
+        json!({
+            "Chassis": { ODATA_ID: &ids.chassis_collection_id }
+        }),
+    )
+    .await?;
+    bmc.expect(Expect::expand(
+        &ids.chassis_collection_id,
+        json!({
+            ODATA_ID: &ids.chassis_collection_id,
+            ODATA_TYPE: CHASSIS_COLLECTION_DATA_TYPE,
+            "Id": "Chassis",
+            "Name": "Chassis Collection",
+            "Members": [{
+                ODATA_ID: format!("{}/HGX_GPU_0", ids.chassis_collection_id),
+                ODATA_TYPE: "#Chassis.v1_15_0.Chassis",
+                "Id": "HGX_GPU_0",
+                "ChassisType": "Module",
+                "AssetTag": null,
+                "IndicatorLED": null,
+                "PowerState": null,
+                "Links": {}
+            }]
+        }),
+    ));
+
+    let error = root
+        .chassis()
+        .await
+        .err()
+        .ok_or("expected a decode error")?;
+    assert!(matches!(error, nv_redfish::Error::Decode(_)), "{}", error);
+    assert!(
+        error.to_string().contains("missing field `Name`"),
+        "{}",
+        error
+    );
+
+    Ok(())
+}
+
+#[test]
 async fn ami_without_gb300_rtp_version_uses_expand() -> Result<(), Box<dyn StdError>> {
     // A non-GB300 AMI BMC (no GB300 `RtpVersion`) must NOT be penalized: it keeps
     // using `$expand` for collections.
