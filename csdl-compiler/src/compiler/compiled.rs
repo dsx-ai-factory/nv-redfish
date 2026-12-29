@@ -50,6 +50,7 @@ use crate::redfish::ExcerptCopy;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::iter::once as iter_once;
 use tagged_types::TaggedType;
 
@@ -229,17 +230,22 @@ impl<'a> Compiled<'a> {
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
         self.annotations = self.annotations.merge(other.annotations);
-        self.complex_types.extend(other.complex_types);
-        self.type_definitions.extend(other.type_definitions);
-        self.enum_types.extend(other.enum_types);
-        self.entity_types.extend(other.entity_types);
-        self.creatable_entity_types
-            .extend(other.creatable_entity_types);
-        self.actions =
-            other
-                .actions
-                .into_iter()
-                .fold(self.actions, |mut selfactions, (qname, actions)| {
+        merge_map(&mut self.complex_types, other.complex_types);
+        merge_map(&mut self.type_definitions, other.type_definitions);
+        merge_map(&mut self.enum_types, other.enum_types);
+        merge_map(&mut self.entity_types, other.entity_types);
+        if self.creatable_entity_types.is_empty() {
+            self.creatable_entity_types = other.creatable_entity_types;
+        } else {
+            self.creatable_entity_types
+                .extend(other.creatable_entity_types);
+        }
+        if self.actions.is_empty() {
+            self.actions = other.actions;
+        } else {
+            self.actions = other.actions.into_iter().fold(
+                self.actions,
+                |mut selfactions, (qname, actions)| {
                     let new_actions = match selfactions.remove(&qname) {
                         None => actions,
                         Some(mut v) => {
@@ -249,8 +255,14 @@ impl<'a> Compiled<'a> {
                     };
                     selfactions.insert(qname, new_actions);
                     selfactions
-                });
+                },
+            );
+        }
 
+        if self.excerpt_copies.is_empty() {
+            self.excerpt_copies = other.excerpt_copies;
+            return self;
+        }
         for (qtype, copies) in other.excerpt_copies {
             excerpt_copies_merge_to(&mut self.excerpt_copies, qtype, copies);
         }
@@ -303,6 +315,18 @@ fn mark_update_ancestors<'a, T>(
                 next = types.get(&name).and_then(&base);
             }
         }
+    }
+}
+
+/// Adds the entries of `from` to `into`, with those of `from` winning.
+///
+/// An empty `into` takes `from` as a whole, so that its entries are not
+/// inserted again one by one.
+fn merge_map<K: Eq + Hash, V>(into: &mut HashMap<K, V>, from: HashMap<K, V>) {
+    if into.is_empty() {
+        *into = from;
+    } else {
+        into.extend(from);
     }
 }
 
