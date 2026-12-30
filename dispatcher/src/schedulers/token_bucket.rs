@@ -26,8 +26,8 @@
 //!
 //! For debt with a finite recovery time, `update_ready` reports when the
 //! debt clears. The next readiness pass refreshes the child's projected
-//! cost and, if needed, reports the next admission deadline. Accounting
-//! is exact integer math, scaled by `refill_interval` in nanoseconds.
+//! cost. Accounting uses exact integer math, scaled by `refill_interval`
+//! in nanoseconds.
 
 use core::convert::TryFrom as _;
 use core::marker::PhantomData;
@@ -65,6 +65,13 @@ impl Default for TokenBucketConfig {
 ///
 /// Children whose meta does not implement [`crate::HasCost`] can be
 /// adapted with [`crate::schedulers::FixedCost`].
+///
+/// When the admission gate blocks a ready child, [`Scheduler::update_ready`]
+/// reports the earlier of the child's wake-up hint and the refill deadline,
+/// using whichever is available. A reached child deadline requests one
+/// immediate recheck. If consecutive blocked scans keep returning that
+/// deadline, the bucket reports the refill deadline if one exists, or no
+/// wake-up hint otherwise.
 pub struct TokenBucket<T, C: Scheduler<T>> {
     inner: C,
     cfg: TokenBucketConfig,
@@ -83,6 +90,10 @@ pub struct TokenBucket<T, C: Scheduler<T>> {
     /// `take_next` because branches may pull without a fresh readiness
     /// pass.
     admission_cost: CostUnits,
+
+    /// Reached wake-up hint from the preceding scan of a ready child
+    /// blocked by the admission gate.
+    last_due_child_hint: Option<Instant>,
     _t: PhantomData<fn() -> T>,
 }
 
@@ -110,6 +121,7 @@ where
             last_refill: now,
             last_now: now,
             admission_cost: CostUnits::new(1),
+            last_due_child_hint: None,
             _t: PhantomData,
         };
         bucket.recache();
@@ -233,11 +245,19 @@ where
         // so the child's own wake hint and clocks are preserved.
         if self.scaled_balance < 0 {
             if let Some(eta) = self.covered_at(CostUnits::ZERO) {
+                self.last_due_child_hint = None;
+
                 return Readiness::not_ready(Some(eta));
             }
         }
+
+        // Read the previous hint and saved scan time only when admission
+        // is blocked to reduce register pressure during the child scan.
         let child = self.inner.update_ready(now);
+
         if !child.ready {
+            self.last_due_child_hint = None;
+
             return child;
         }
 
@@ -247,14 +267,39 @@ where
         // becomes debt.
         let gate = CostUnits::new(cost.get().min(self.cfg.capacity.get()));
         self.admission_cost = gate;
+
         if self.covers(gate) {
+            self.last_due_child_hint = None;
+
             Readiness {
                 ready: true,
                 next_update_at: child.next_update_at,
                 next_cost: Some(cost),
             }
         } else {
-            Readiness::not_ready(self.covered_at(gate))
+            let child_at = match child.next_update_at {
+                Some(at) if at <= self.last_now => {
+                    if self.last_due_child_hint == Some(at) {
+                        None
+                    } else {
+                        self.last_due_child_hint = Some(at);
+
+                        Some(at)
+                    }
+                }
+                hint => {
+                    self.last_due_child_hint = None;
+
+                    hint
+                }
+            };
+
+            let next_update_at = match (child_at, self.covered_at(gate)) {
+                (Some(child_at), Some(refill_at)) => Some(child_at.min(refill_at)),
+                (child_at, refill_at) => child_at.or(refill_at),
+            };
+
+            Readiness::not_ready(next_update_at)
         }
     }
 
@@ -825,42 +870,131 @@ mod tests {
     }
 
     #[test]
-    fn held_back_eta_is_for_the_clamped_gate_not_the_hint() {
-        // Hint 5 against capacity 2 gates at 2; actual cost 2 leaves the
-        // balance at zero, out of debt.
+    fn wakes_for_child_deadline_before_poll_is_admitted() {
+        let t0 = Instant::now();
+        let child_due = t0 + Duration::from_secs(5);
+        let refill_interval = Duration::from_secs(10);
+        let cost = CostUnits::new(1);
+
         let leaf = MockLeaf::new(
-            WithCost::new((), CostUnits::new(2)),
-            Readiness::ready(Some(CostUnits::new(5))),
+            WithCost::new((), cost),
+            Readiness {
+                next_update_at: Some(child_due),
+                ..Readiness::ready(Some(cost))
+            },
             Some(1),
         );
+
+        let handle = leaf.handle();
+        let mut tb = TokenBucket::new(t0, cfg(1, 1, refill_interval), leaf);
+
+        assert!(tb.update_ready(t0).ready);
+        assert!(tb.take_next().is_some());
+        assert_eq!(tb.available(), 0);
+
+        assert_eq!(tb.update_ready(t0), Readiness::not_ready(Some(child_due)));
+
+        assert_eq!(
+            tb.update_ready(child_due),
+            Readiness::not_ready(Some(child_due))
+        );
+
+        assert_eq!(
+            tb.update_ready(child_due),
+            Readiness::not_ready(Some(t0 + refill_interval))
+        );
+
+        assert!(tb.take_next().is_none());
+        assert_eq!(handle.take_next_count(), 1);
+
+        assert!(tb.update_ready(t0 + refill_interval).ready);
+        assert!(tb.take_next().is_some());
+    }
+
+    #[test]
+    fn clamped_gate_refill_wakes_before_a_later_child_deadline() {
+        // Hint 5 against capacity 2 gates at 2. Actual cost 2 leaves the
+        // balance at zero, so the gate is covered before the 3s deadline.
         let t0 = Instant::now();
+
+        let leaf = MockLeaf::new(
+            WithCost::new((), CostUnits::new(2)),
+            Readiness {
+                next_update_at: Some(t0 + Duration::from_secs(3)),
+                ..Readiness::ready(Some(CostUnits::new(5)))
+            },
+            Some(1),
+        );
+
         let mut tb = TokenBucket::new(t0, cfg(2, 1, Duration::from_secs(1)), leaf);
+
         assert!(tb.update_ready(t0).ready);
         assert!(tb.take_next().is_some());
         assert_eq!(tb.available(), 0);
 
         let r = tb.update_ready(t0);
+
         assert!(!r.ready);
         assert_eq!(r.next_update_at, Some(t0 + Duration::from_secs(2)));
     }
 
     #[test]
-    fn admitted_readiness_keeps_the_child_wake_hint() {
+    fn preserves_child_wake_hint_when_tokens_cannot_refill() {
         let t0 = Instant::now();
         let child_due = t0 + Duration::from_secs(3);
-        let leaf = MockLeaf::new(
-            WithCost::new((), CostUnits::new(1)),
-            Readiness {
-                ready: true,
-                next_update_at: Some(child_due),
-                next_cost: Some(CostUnits::new(1)),
-            },
-            Some(1),
-        );
-        let mut tb = TokenBucket::new(t0, cfg(2, 1, Duration::from_secs(1)), leaf);
+        let cost = CostUnits::new(1);
 
-        let r = tb.update_ready(t0);
-        assert!(r.ready);
-        assert_eq!(r.next_update_at, Some(child_due));
+        let leaf_with_hint = |next_update_at| {
+            MockLeaf::new(
+                WithCost::new((), cost),
+                Readiness {
+                    next_update_at,
+                    ..Readiness::ready(Some(cost))
+                },
+                Some(1),
+            )
+        };
+
+        let mut tb = TokenBucket::new(
+            t0,
+            cfg(1, 0, Duration::from_secs(1)),
+            leaf_with_hint(Some(child_due)),
+        );
+
+        let admitted = tb.update_ready(t0);
+
+        assert!(admitted.ready);
+        assert_eq!(admitted.next_update_at, Some(child_due));
+        assert!(tb.take_next().is_some());
+
+        assert_eq!(tb.update_ready(t0), Readiness::not_ready(Some(child_due)));
+
+        let past_due = child_due + Duration::from_secs(1);
+
+        assert_eq!(
+            tb.update_ready(past_due),
+            Readiness::not_ready(Some(child_due))
+        );
+
+        let next_due = past_due + Duration::from_secs(1);
+        let recheck = Readiness::not_ready(Some(next_due));
+        let no_hint = Readiness::not_ready(None);
+
+        assert_eq!(tb.update_ready(past_due), no_hint);
+        assert_eq!(tb.update_ready(next_due), no_hint);
+
+        tb.inner = leaf_with_hint(Some(next_due));
+
+        assert_eq!(tb.update_ready(next_due), recheck);
+        assert_eq!(tb.update_ready(next_due), no_hint);
+
+        tb.inner = leaf_with_hint(None);
+
+        assert_eq!(tb.update_ready(next_due), no_hint);
+
+        tb.inner = leaf_with_hint(Some(next_due));
+
+        assert_eq!(tb.update_ready(next_due), recheck);
+        assert_eq!(tb.update_ready(next_due), no_hint);
     }
 }
