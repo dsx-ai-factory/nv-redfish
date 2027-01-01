@@ -17,7 +17,7 @@
 //!
 //! Compiler can remove complex types that doesn't have any properties
 //! and navigation properties. Redfish schema introduces plenty of
-//! such types. They are definitely not needed for code generation.
+//! such types, some of which carry action bindings.
 
 use crate::compiler::Compiled;
 use crate::compiler::ComplexType;
@@ -26,15 +26,39 @@ use crate::compiler::MapType as _;
 use crate::compiler::PropertiesManipulation as _;
 use crate::compiler::Property;
 use crate::compiler::QualifiedName;
+use crate::optimizer::conflicting_action_bindings;
 use crate::optimizer::map_types_in_actions;
 use crate::optimizer::replace;
 use crate::optimizer::Config;
 use std::collections::HashMap;
+use std::iter::successors;
 
 type Replacements<'a> = HashMap<QualifiedName<'a>, QualifiedName<'a>>;
 
+/// Fold empty complex types into their ancestors where action bindings permit it.
 pub fn remove_empty_complex_types<'a>(input: Compiled<'a>, _config: &Config) -> Compiled<'a> {
-    let ct_replacements = collect_ct_replacements(&input);
+    let mut ct_replacements = collect_ct_replacements(&input);
+    let mut conflicts = conflicting_action_bindings(&input.actions, &ct_replacements);
+
+    // A promoted action would also be inherited by other branches below its destination.
+    for (source, group) in &input.actions {
+        let Some(&destination) = ct_replacements.get(source) else {
+            continue;
+        };
+
+        if input.actions.iter().any(|(other, other_group)| {
+            replace(other, &ct_replacements) != destination
+                && group.keys().any(|name| other_group.contains_key(name))
+                && successors(Some(*other), |name| input.complex_types.get(name)?.base)
+                    .find(|name| name == source || *name == destination)
+                    == Some(destination)
+        }) {
+            conflicts.insert(destination);
+        }
+    }
+
+    ct_replacements.retain(|_, destination| !conflicts.contains(destination));
+
     let map_prop = |p: Property<'a>| p.map_type(|t| replace(&t, &ct_replacements));
     Compiled {
         complex_types: input

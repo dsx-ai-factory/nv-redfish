@@ -30,11 +30,13 @@ use crate::compiler::PropertiesManipulation as _;
 use crate::compiler::Property;
 use crate::compiler::QualifiedName;
 use crate::compiler::TypeInfo;
+use crate::optimizer::conflicting_action_bindings;
 use crate::optimizer::map_types_in_actions;
 use crate::optimizer::replace;
 use crate::optimizer::Config;
 use std::collections::HashMap;
 
+/// Fold single-child complex type chains whose actions can share a binding.
 pub fn prune_complex_type_inheritance<'a>(input: Compiled<'a>, _config: &Config) -> Compiled<'a> {
     // 1. Create parent -> child map where parent have only one child.
     let single_child_parents = input
@@ -60,7 +62,7 @@ pub fn prune_complex_type_inheritance<'a>(input: Compiled<'a>, _config: &Config)
         .collect::<HashMap<_, _>>();
 
     // 2. Create replacement mapping: parent -> most specific child.
-    let replacements = single_child_parents
+    let mut replacements = single_child_parents
         .iter()
         .map(|(parent, mut child)| {
             while let Some(next) = single_child_parents.get(child) {
@@ -69,6 +71,9 @@ pub fn prune_complex_type_inheritance<'a>(input: Compiled<'a>, _config: &Config)
             (*parent, *child)
         })
         .collect::<HashMap<_, _>>();
+
+    let conflicts = conflicting_action_bindings(&input.actions, &replacements);
+    replacements.retain(|_, destination| !conflicts.contains(destination));
 
     // 3. Split complex types in two groups:
     //    a. Those that need to be removed

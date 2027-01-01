@@ -20,7 +20,7 @@ use crate::compiler::MapBase as _;
 use crate::compiler::MapType as _;
 use crate::compiler::NavProperty;
 use crate::compiler::PropertiesManipulation as _;
-use crate::optimizer::map_types_in_actions;
+use crate::optimizer::map_actions_after_type_replacements;
 use crate::optimizer::replace;
 use crate::optimizer::Config;
 
@@ -60,7 +60,7 @@ pub fn prune<'a>(input: Compiled<'a>, _config: &Config) -> Compiled<'a> {
             .map(|(name, v)| (name, v.map_nav_properties(map_nav_prop)))
             .collect(),
         annotations: input.annotations.map_type(|t| replace(&t, &replacements)),
-        actions: map_types_in_actions(input.actions, |t| replace(&t, &replacements)),
+        actions: map_actions_after_type_replacements(input.actions, &replacements),
         enum_types: input.enum_types,
         type_definitions: input.type_definitions,
     }
