@@ -31,7 +31,7 @@ use crate::compiler::OData;
 use crate::compiler::Properties;
 use crate::compiler::PropertiesManipulation as _;
 use crate::compiler::QualifiedName;
-use crate::optimizer::map_types_in_actions;
+use crate::optimizer::map_actions_after_type_replacements;
 use crate::optimizer::replace;
 use crate::optimizer::Config;
 use std::collections::HashMap;
@@ -139,7 +139,7 @@ pub fn prune_entity_type_inheritance<'a>(input: Compiled<'a>, config: &Config) -
         enum_types: input.enum_types,
         type_definitions: input.type_definitions,
         annotations: input.annotations.map_type(|t| replace(&t, &replacements)),
-        actions: map_types_in_actions(input.actions, |t| replace(&t, &replacements)),
+        actions: map_actions_after_type_replacements(input.actions, &replacements),
     }
 }
 

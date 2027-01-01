@@ -27,7 +27,7 @@ use crate::compiler::MapType as _;
 use crate::compiler::NavProperty;
 use crate::compiler::PropertiesManipulation as _;
 use crate::compiler::QualifiedName;
-use crate::optimizer::map_types_in_actions;
+use crate::optimizer::map_actions_after_type_replacements;
 use crate::optimizer::replace;
 use crate::optimizer::Config;
 use crate::optimizer::Replacements;
@@ -84,7 +84,7 @@ pub fn remove_empty_entity_types<'a>(input: Compiled<'a>, config: &Config) -> Co
         annotations: input
             .annotations
             .map_type(|t| replace(&t, &et_replacements)),
-        actions: map_types_in_actions(input.actions, |t| replace(&t, &et_replacements)),
+        actions: map_actions_after_type_replacements(input.actions, &et_replacements),
     }
 }
 

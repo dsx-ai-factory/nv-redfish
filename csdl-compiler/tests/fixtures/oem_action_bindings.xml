@@ -1,0 +1,65 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
+  <edmx:DataServices>
+    <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="ExampleOem">
+      <ComplexType Name="EquipmentBase">
+        <Property Name="Model" Type="Edm.String"/>
+      </ComplexType>
+      <ComplexType Name="Equipment" BaseType="ExampleOem.EquipmentBase">
+        <Property Name="SerialNumber" Type="Edm.String"/>
+      </ComplexType>
+      <ComplexType Name="Adapter">
+        <Property Name="Model" Type="Edm.String"/>
+      </ComplexType>
+      <ComplexType Name="LeftAdapter" BaseType="ExampleOem.Adapter"/>
+      <ComplexType Name="RightAdapter" BaseType="ExampleOem.Adapter"/>
+      <ComplexType Name="Controller">
+        <Property Name="Model" Type="Edm.String"/>
+      </ComplexType>
+      <ComplexType Name="EmptyController" BaseType="ExampleOem.Controller"/>
+      <ComplexType Name="ActiveController" BaseType="ExampleOem.Controller">
+        <Property Name="SerialNumber" Type="Edm.String"/>
+      </ComplexType>
+      <Action Name="First" IsBound="true">
+        <Parameter Name="EquipmentBase" Type="ExampleOem.EquipmentBase"/>
+        <ReturnType Type="ExampleOem.EquipmentBase"/>
+      </Action>
+      <Action Name="Second" IsBound="true">
+        <Parameter Name="Equipment" Type="ExampleOem.Equipment"/>
+      </Action>
+      <Action Name="Left" IsBound="true">
+        <Parameter Name="LeftAdapter" Type="ExampleOem.LeftAdapter"/>
+      </Action>
+      <Action Name="Right" IsBound="true">
+        <Parameter Name="RightAdapter" Type="ExampleOem.RightAdapter"/>
+      </Action>
+      <Action Name="ResetAdapter" IsBound="true">
+        <Parameter Name="LeftAdapter" Type="ExampleOem.LeftAdapter"/>
+      </Action>
+      <Action Name="ResetAdapter" IsBound="true">
+        <Parameter Name="RightAdapter" Type="ExampleOem.RightAdapter"/>
+      </Action>
+      <Action Name="ResetController" IsBound="true">
+        <Parameter Name="EmptyController" Type="ExampleOem.EmptyController"/>
+      </Action>
+      <Action Name="ResetController" IsBound="true">
+        <Parameter Name="ActiveController" Type="ExampleOem.ActiveController"/>
+      </Action>
+      <Action Name="Calibrate" IsBound="true">
+        <Parameter Name="EquipmentBase" Type="ExampleOem.EquipmentBase"/>
+      </Action>
+      <Action Name="Calibrate" IsBound="true">
+        <Parameter Name="Equipment" Type="ExampleOem.Equipment"/>
+      </Action>
+      <Action Name="X&#xAC00;" IsBound="true">
+        <Parameter Name="EquipmentBase" Type="ExampleOem.EquipmentBase"/>
+      </Action>
+      <Action Name="X&#x1100;&#x1161;" IsBound="true">
+        <Parameter Name="Equipment" Type="ExampleOem.Equipment"/>
+      </Action>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

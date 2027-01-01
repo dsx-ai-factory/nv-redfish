@@ -15,8 +15,10 @@
 
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::process::Output;
 use std::process::Stdio;
 
 use nv_redfish_csdl_compiler::commands::process_command;
@@ -113,6 +115,97 @@ fn compile_oem_writes_selected_actions_and_prints_the_output_path_once() {
         result.stdout,
         format!("{} file has been written\n", output.display()).as_bytes()
     );
+}
+
+fn compile_oem_action_bindings(output: &Path, pattern: &str) -> Output {
+    Command::new(COMPILER)
+        .args(["compile-oem", "--action-pattern", pattern, "--output"])
+        .arg(output)
+        .arg(Path::new(OEM).with_file_name("oem_action_bindings.xml"))
+        .args(["@", SERVICE])
+        .output()
+        .unwrap()
+}
+
+fn model_fields(rust: &str, model: &str) -> String {
+    let (_, body) = rust.split_once(&format!("pub struct {model} {{")).unwrap();
+    body.split_once('}').unwrap().0.split_whitespace().collect()
+}
+
+#[test]
+fn compile_oem_keeps_distinct_actions_when_bindings_merge() {
+    let directory = TestDirectory::new("merged-actions");
+    let output = directory.0.join("oem.rs");
+
+    let result = compile_oem_action_bindings(&output, "ExampleOem.First|Second|Left|Right");
+
+    assert!(result.status.success(), "{:?}", result);
+
+    let rust = fs::read_to_string(&output).unwrap();
+    let equipment = model_fields(&rust, "Equipment");
+    let adapter = model_fields(&rust, "Adapter");
+
+    assert!(equipment.contains("EquipmentBaseFirstAction,redfish::example_oem::Equipment"));
+
+    for (fields, request) in [
+        (&equipment, "EquipmentBaseFirstAction"),
+        (&equipment, "EquipmentSecondAction"),
+        (&adapter, "LeftAdapterLeftAction"),
+        (&adapter, "RightAdapterRightAction"),
+    ] {
+        assert!(fields.contains(&format!("{request},")));
+        assert!(rust.contains(&format!("pub struct {request} {{")));
+    }
+
+    for removed in ["EquipmentBase", "LeftAdapter", "RightAdapter"] {
+        assert!(!rust.contains(&format!("pub struct {removed} {{")));
+    }
+}
+
+#[test]
+fn compile_oem_preserves_incompatible_action_bindings_on_separate_branches() {
+    let directory = TestDirectory::new("separate-action-bindings");
+    let output = directory.0.join("oem.rs");
+
+    let result = compile_oem_action_bindings(&output, "ExampleOem.ResetAdapter|ResetController");
+
+    assert!(result.status.success(), "{:?}", result);
+
+    let rust = fs::read_to_string(&output).unwrap();
+
+    for (model, action) in [
+        ("LeftAdapter", "ResetAdapter"),
+        ("RightAdapter", "ResetAdapter"),
+        ("EmptyController", "ResetController"),
+        ("ActiveController", "ResetController"),
+    ] {
+        let fields = model_fields(&rust, model);
+
+        assert!(fields.contains(&format!("{model}{action}Action,()")));
+        assert_eq!(fields.matches(&format!("#ExampleOem.{action}")).count(), 1);
+    }
+}
+
+#[test]
+fn compile_oem_rejects_inherited_action_field_conflicts_before_writing() {
+    let directory = TestDirectory::new("inherited-action-conflict");
+    let output = directory.0.join("oem.rs");
+
+    fs::write(&output, "previous output\n").unwrap();
+
+    for pattern in [
+        "ExampleOem.Calibrate",
+        "ExampleOem.X\u{AC00}|X\u{1100}\u{1161}",
+    ] {
+        let result = compile_oem_action_bindings(&output, pattern);
+
+        assert!(!result.status.success(), "{:?}", result);
+
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+
+        assert!(diagnostic.contains(r#"Equipment", "name conflict""#));
+        assert_eq!(fs::read_to_string(&output).unwrap(), "previous output\n");
+    }
 }
 
 #[test]
